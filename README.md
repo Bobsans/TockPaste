@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/tockpaste-app/assets/tockpaste.png" alt="Логотип TockPaste" width="96" height="96">
+  <img src="crates/tockpaste-app/assets/tockpaste.svg" alt="Логотип TockPaste" width="128" height="128">
 </p>
 
 <h1 align="center">TockPaste</h1>

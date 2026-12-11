@@ -2,7 +2,14 @@ use std::env;
 use std::path::Path;
 
 fn main() {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+    let target_os = env::var("CARGO_CFG_TARGET_OS");
+    if target_os.as_deref() == Ok("windows") {
+        println!("cargo::rerun-if-changed=assets/tockpaste.rc");
+        println!("cargo::rerun-if-changed=assets/tockpaste.ico");
+        embed_resource::compile_for("assets/tockpaste.rc", ["tockpaste"], embed_resource::NONE)
+            .manifest_required()
+            .expect("failed to embed the TockPaste Windows icon");
+    } else if target_os.as_deref() == Ok("macos") {
         let manifest_dir =
             env::var("CARGO_MANIFEST_DIR").expect("Cargo sets the manifest directory");
         let plist = Path::new(&manifest_dir).join("Info.plist");

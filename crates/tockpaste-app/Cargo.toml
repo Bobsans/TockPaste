@@ -37,5 +37,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 [target.'cfg(not(windows))'.dependencies]
 arboard = { version = "3", default-features = false }
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dev-dependencies]
 qrcode = { version = "0.14", default-features = false, features = ["image"] }
