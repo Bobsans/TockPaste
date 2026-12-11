@@ -1,0 +1,22 @@
+# Rust build output and local packages
+/target/
+/dist/
+
+# Local vaults, backups and lock files
+*.tockpaste
+*.tockpaste.lock
+
+# Editor and OS files
+/.idea/
+/.vs/
+/.vscode/
+*.rs.bk
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local environment overrides
+.env
+.env.*
+!.env.example

@@ -1,0 +1,325 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use eframe::egui;
+use zeroize::Zeroizing;
+
+use crate::locale::Message;
+
+pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
+
+struct Frame {
+    device: usize,
+    image: egui::ColorImage,
+    codes: Vec<Zeroizing<String>>,
+}
+
+enum Event {
+    Devices(Vec<String>),
+    Error(Option<usize>, Message),
+}
+
+pub struct CameraScan {
+    select: Sender<usize>,
+    events: Receiver<Event>,
+    frames: Receiver<Frame>,
+    pub devices: Vec<String>,
+    pub selected: usize,
+    pub preview: Option<egui::TextureHandle>,
+    pub error: Option<Message>,
+}
+
+impl CameraScan {
+    pub fn start(ctx: &egui::Context) -> Result<Self, Message> {
+        let (select, selections) = mpsc::channel();
+        let (events_tx, events) = mpsc::channel();
+        let (frames_tx, frames) = mpsc::sync_channel(1);
+        let viewport = ctx.viewport_id();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("qr-camera".into())
+            .spawn(move || backend::run(selections, events_tx, frames_tx, ctx, viewport))
+            .map_err(|_| Message::new("camera_start_error"))?;
+        Ok(Self {
+            select,
+            events,
+            frames,
+            devices: Vec::new(),
+            selected: 0,
+            preview: None,
+            error: None,
+        })
+    }
+
+    pub fn switch(&mut self, device: usize) {
+        if self.select.send(device).is_ok() {
+            self.selected = device;
+            self.preview = None;
+            self.error = None;
+            let _ = self.frames.try_recv();
+        }
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) -> Vec<Zeroizing<String>> {
+        for event in self.events.try_iter() {
+            match event {
+                Event::Devices(devices) => self.devices = devices,
+                Event::Error(device, message)
+                    if device.is_none_or(|device| device == self.selected) =>
+                {
+                    self.error = Some(message);
+                    self.preview = None;
+                }
+                Event::Error(..) => {}
+            }
+        }
+        if self.error.is_some() {
+            return Vec::new();
+        }
+        let Ok(frame) = self.frames.try_recv() else {
+            return Vec::new();
+        };
+        if frame.device != self.selected {
+            return Vec::new();
+        }
+        if let Some(texture) = self.preview.as_mut() {
+            texture.set(frame.image, egui::TextureOptions::LINEAR);
+        } else {
+            self.preview =
+                Some(ctx.load_texture("qr-camera", frame.image, egui::TextureOptions::LINEAR));
+        }
+        frame.codes
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod backend {
+    use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
+    use std::time::{Duration, Instant};
+
+    use eframe::egui;
+    use image::imageops::FilterType;
+    use image::{DynamicImage, ImageFormat};
+    use nokhwa::pixel_format::RgbFormat;
+    use nokhwa::utils::{
+        ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
+    };
+    use nokhwa::{Buffer, Camera, query};
+    use zeroize::Zeroizing;
+
+    use super::{Event, Frame, Message};
+    use crate::qr_import::decode_camera_qr;
+
+    pub fn run(
+        selections: Receiver<usize>,
+        events: Sender<Event>,
+        frames: SyncSender<Frame>,
+        ctx: egui::Context,
+        viewport: egui::ViewportId,
+    ) {
+        let send = |event| {
+            let _ = events.send(event);
+            ctx.request_repaint_of(viewport);
+        };
+        if let Err(message) = request_access(&selections) {
+            send(Event::Error(None, message));
+            return;
+        }
+        let devices = match query(ApiBackend::Auto) {
+            Ok(devices) if !devices.is_empty() => devices,
+            Ok(_) => {
+                send(Event::Error(None, Message::new("camera_missing")));
+                return;
+            }
+            Err(_) => {
+                send(Event::Error(None, Message::new("camera_list_error")));
+                return;
+            }
+        };
+        send(Event::Devices(
+            devices.iter().map(|device| device.human_name()).collect(),
+        ));
+        let mut selected = 0;
+        while let Some(device) = devices.get(selected) {
+            match capture(
+                selected,
+                device.index().clone(),
+                &selections,
+                &frames,
+                &ctx,
+                viewport,
+            ) {
+                Ok(Some(next)) => selected = next,
+                Ok(None) => break,
+                Err(message) => {
+                    send(Event::Error(Some(selected), message));
+                    match selections.recv() {
+                        Ok(next) => selected = next,
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn request_access(selections: &Receiver<usize>) -> Result<(), Message> {
+        use std::sync::mpsc;
+        let (permission, result) = mpsc::channel();
+        nokhwa::nokhwa_initialize(move |granted| {
+            let _ = permission.send(granted);
+        });
+        loop {
+            match result.recv_timeout(Duration::from_millis(100)) {
+                Ok(true) => return Ok(()),
+                Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(Message::new("camera_macos_permission"));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if selections.try_recv() == Err(TryRecvError::Disconnected) {
+                        return Err(Message::new("camera_cancelled"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn request_access(_: &Receiver<usize>) -> Result<(), Message> {
+        Ok(())
+    }
+
+    fn capture(
+        device: usize,
+        index: CameraIndex,
+        selections: &Receiver<usize>,
+        frames: &SyncSender<Frame>,
+        ctx: &egui::Context,
+        viewport: egui::ViewportId,
+    ) -> Result<Option<usize>, Message> {
+        let preferred = [
+            FrameFormat::MJPEG,
+            FrameFormat::YUYV,
+            FrameFormat::NV12,
+            FrameFormat::RAWRGB,
+        ];
+        let mut camera = preferred
+            .into_iter()
+            .find_map(|format| {
+                let format = CameraFormat::new_from(1920, 1080, format, 30);
+                Camera::new(
+                    index.clone(),
+                    RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(format)),
+                )
+                .ok()
+            })
+            .or_else(|| {
+                Camera::new(
+                    index,
+                    RequestedFormat::new::<RgbFormat>(RequestedFormatType::None),
+                )
+                .ok()
+            })
+            .ok_or(Message::new("camera_open_error"))?;
+        camera
+            .open_stream()
+            .map_err(|_| Message::new("camera_enable_error"))?;
+        let mut next_frame = Instant::now();
+        let mut last_codes: Vec<Zeroizing<String>> = Vec::new();
+        loop {
+            match selections.try_recv() {
+                Ok(next) => return Ok(Some(next)),
+                Err(TryRecvError::Disconnected) => return Ok(None),
+                Err(TryRecvError::Empty) => {}
+            }
+            let frame = camera
+                .frame()
+                .map_err(|_| Message::new("camera_frame_lost"))?;
+            if frame.buffer().is_empty() || Instant::now() < next_frame {
+                continue;
+            }
+            next_frame = Instant::now() + Duration::from_millis(100);
+            let image = decode_frame(&frame).ok_or(Message::new("camera_format_error"))?;
+            let codes = decode_camera_qr(image.to_luma8());
+            let image = if image.width().max(image.height()) > 1280 {
+                image.resize(1280, 1280, FilterType::Triangle)
+            } else {
+                image
+            };
+            let fresh = codes
+                .iter()
+                .filter(|code| !last_codes.contains(code))
+                .cloned()
+                .collect();
+            let rgb = image.into_rgb8();
+            let size = [rgb.width() as usize, rgb.height() as usize];
+            if frames
+                .try_send(Frame {
+                    device,
+                    image: egui::ColorImage::from_rgb(size, rgb.as_raw()),
+                    codes: fresh,
+                })
+                .is_ok()
+            {
+                last_codes = codes;
+                ctx.request_repaint_of(viewport);
+            }
+        }
+    }
+
+    fn decode_frame(frame: &Buffer) -> Option<DynamicImage> {
+        if frame.source_frame_format() == FrameFormat::MJPEG {
+            return image::load_from_memory_with_format(frame.buffer(), ImageFormat::Jpeg).ok();
+        }
+        frame
+            .decode_image::<RgbFormat>()
+            .ok()
+            .map(DynamicImage::ImageRgb8)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_qr_from_a_compressed_webcam_frame() {
+            let uri = "otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP";
+            let image = qrcode::QrCode::new(uri.as_bytes())
+                .unwrap()
+                .render::<image::Luma<u8>>()
+                .min_dimensions(320, 320)
+                .build();
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+                .encode_image(&image)
+                .unwrap();
+            let frame = Buffer::new(
+                nokhwa::utils::Resolution::new(image.width(), image.height()),
+                &jpeg,
+                FrameFormat::MJPEG,
+            );
+            let codes = decode_camera_qr(decode_frame(&frame).unwrap().into_luma8());
+            assert_eq!(codes.len(), 1);
+            assert_eq!(codes[0].as_str(), uri);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+mod backend {
+    use std::sync::mpsc::{Receiver, Sender, SyncSender};
+
+    use eframe::egui;
+
+    use super::{Event, Frame, Message};
+
+    pub fn run(
+        _: Receiver<usize>,
+        events: Sender<Event>,
+        _: SyncSender<Frame>,
+        ctx: egui::Context,
+        viewport: egui::ViewportId,
+    ) {
+        let _ = events.send(Event::Error(None, Message::new("camera_not_supported")));
+        ctx.request_repaint_of(viewport);
+    }
+}

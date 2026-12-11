@@ -1,0 +1,71 @@
+name: CI and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test Windows x64
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run workspace tests
+        run: cargo test --locked --workspace
+
+  release:
+    name: Publish Windows x64 release
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    runs-on: windows-2025
+    concurrency: release-${{ github.ref }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        run: |
+          $metadataJson = cargo metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = ($metadataJson | ConvertFrom-Json).packages | Where-Object name -eq 'tockpaste-app'
+          if (-not $app) { throw 'Cargo package tockpaste-app was not found' }
+          $version = $app.version
+          if ($env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag '$env:GITHUB_REF_NAME' must match the Cargo version (v$version)"
+          }
+
+      - name: Build Windows executable
+        run: cargo build --locked --release -p tockpaste-app --bin tockpaste --target x86_64-pc-windows-msvc
+
+      - name: Package executable
+        id: package
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "tockpaste-$env:GITHUB_REF_NAME-windows-x64.zip"
+          Compress-Archive -LiteralPath 'target/x86_64-pc-windows-msvc/release/tockpaste.exe' -DestinationPath $archive
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $title = "TockPaste $tag"
+          $flags = @('--verify-tag', '--generate-notes', '--title', $title)
+          if (($tag -split '\+', 2)[0].Contains('-')) { $flags += '--prerelease' }
+          gh release create $tag $env:ARCHIVE @flags
