@@ -1,6 +1,11 @@
 #[cfg(not(windows))]
 use crate::locale::{Locale, Message};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{Platform, forward_quick_request, use_x11};
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -28,15 +33,15 @@ pub enum Command {
     Exit,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 static WINDOWS_ONLY: Message = Message::new("shortcut_windows_only");
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct Platform {
     clipboard: Option<arboard::Clipboard>,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Platform {
     pub fn new(_: &eframe::egui::Context, _: &crate::preferences::Preferences, _: Locale) -> Self {
         Self { clipboard: None }
@@ -75,7 +80,10 @@ impl Platform {
     pub fn set_hotkey(&mut self, _: &str) -> Result<(), Message> {
         Err(Message::new("shortcut_windows_only"))
     }
+}
 
+#[cfg(not(windows))]
+impl Platform {
     pub fn copy(&mut self, code: &str, _: u64) -> Result<Message, Message> {
         if self.clipboard.is_none() {
             self.clipboard =

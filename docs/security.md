@@ -1,29 +1,46 @@
-# Хранилище и безопасность
+# Vault and security
 
-## Что защищает хранилище
+## What the vault protects
 
-Один файл содержит TOTP-секреты, названия сервисов и аккаунтов, параметры генерации и настройки доступа к кодам. Файл можно перенести между Windows, macOS и Linux и открыть тем же мастер-паролем. Формат задаёт версию, представление чисел и UTF-8 для текста и пароля. Ключ выводится из мастер-пароля и параметров файла, поэтому для открытия достаточно этой пары. Файл `vault.tockpaste` по умолчанию хранится в каталоге данных приложения для текущего пользователя. В Windows это `%LOCALAPPDATA%\TockPaste`. Любой, кто получит копию файла, сможет подбирать пароль офлайн, поэтому при настройке приложение предлагает длинную парольную фразу и объясняет, что для восстановления нужны и файл, и пароль.
+A single file holds TOTP secrets, service and account names, code generation parameters, and access settings. You can move the file between Windows, macOS, and Linux and open it with the same master password. The format defines a version, a representation for numbers, and UTF-8 encoding for text and passwords. TockPaste derives the key from the password and the parameters stored in the file. To recover the vault, you need both the file and the password.
 
-Защита файла рассчитана на кражу копии хранилища и обнаружение порчи данных. Во время разблокировки ОС и приложения текущего пользователя входят в доверенную среду. Вредоносное ПО с доступом к клавиатуре, памяти процесса или полю назначения может перехватить пароль, секрет или готовый код.
+By default, `vault.tockpaste` lives in the current user’s application data directory. On Windows, this is `%LOCALAPPDATA%\TockPaste`. Anyone who obtains a copy can try password guesses offline. For this reason, setup recommends a long passphrase and explains what you need for recovery.
 
-## Формат хранилища v1
+The file format protects a stolen copy of the vault and detects corruption. While you unlock the vault, TockPaste trusts the operating system and applications running under your account. Malware with access to the keyboard, process memory, or destination field can intercept the password, a secret, or a generated code.
 
-- Из мастер-пароля выводится 256-битный ключ с помощью Argon2id и случайной 128-битной соли. Версия формата задаёт фиксированные параметры Argon2id — 64 МиБ памяти, три прохода и четыре линии. [RFC 9106, раздел 4](https://www.rfc-editor.org/rfc/rfc9106.html#section-4).
-- Содержимое шифруется AES-256-GCM с 128-битным тегом. При каждом сохранении генерируется случайный 96-битный nonce. Открытый заголовок содержит сигнатуру `TOCKPAST`, байт версии, соль и nonce. AES-GCM аутентифицирует заголовок как дополнительные данные. Случайные данные поступают из системного криптографического генератора. [Argon2id](https://docs.rs/argon2/latest/argon2/) · [AES-GCM](https://docs.rs/aes-gcm/latest/aes_gcm/).
-- До вывода ключа приложение проверяет размер файла, сигнатуру и версию формата. Разбор содержимого начинается после проверки тега. Если пароль неверен или файл повреждён, приложение показывает ошибку и сохраняет исходный файл.
-- При сохранении приложение сначала записывает зашифрованный временный файл в том же каталоге, сбрасывает данные на диск и заменяет исходный файл. При первом сохранении оно создаёт файл по этому же принципу. Способ атомарной замены и гарантии записи при сбое проверяются отдельно на каждой ОС. В результате сбоя должен остаться читаемый файл с предыдущим или полностью сохранённым новым содержимым. Файлы блокировки записи хранятся в каталоге `locks` папки данных приложения. Изменения файла извне проверяются перед сохранением, чтобы случайно не затереть более новую копию.
-- Смена мастер-пароля создаёт новую соль и полностью перешифровывает содержимое. Резервные копии, созданные ранее, открываются паролем, действовавшим на момент их создания. После проверки пароля открытая копия становится активным файлом хранилища.
+## Vault format v1
 
-## Пароль, секреты и коды в работе
+- **Key derivation.** Argon2id derives a 256-bit key from the master password and a random 128-bit salt. Version 1 fixes the parameters at 64 MiB of memory, three passes, and four lanes. See [RFC 9106, section 4](https://www.rfc-editor.org/rfc/rfc9106.html#section-4).
+- **Encryption.** AES-256-GCM encrypts the contents with a 128-bit authentication tag. Each save uses a fresh random 96-bit nonce. The plaintext header contains the `TOCKPAST` signature, a version byte, the salt, and the nonce. AES-GCM authenticates the header as additional data. Random values come from the operating system’s cryptographic random number generator. See [Argon2id](https://docs.rs/argon2/latest/argon2/) and [AES-GCM](https://docs.rs/aes-gcm/latest/aes_gcm/).
+- **Opening a file.** TockPaste checks the file size, signature, and format version before deriving the key. It verifies the authentication tag before parsing the contents. A wrong password or damaged file produces an error and leaves the original file intact.
+- **Saving.** TockPaste writes an encrypted temporary file in the destination directory, flushes it to disk, and replaces the original. The first save uses the same approach. Atomic replacement and crash recovery need separate verification on each OS. After a failure, either the previous file or the complete new file should remain readable. Write locks live in the `locks` subdirectory of the app data directory. Before saving, TockPaste checks for external changes to avoid overwriting a newer copy.
+- **Password changes and backups.** Changing the master password generates a fresh salt and re-encrypts the entire vault. Existing backups still require the password in effect when you created them. Once TockPaste verifies the password, the backup you opened becomes the active vault.
 
-- Разблокировка через Windows Hello включается отдельно для каждого файла после проверки мастер-пароля. Приложение запрашивает подтверждение Windows Hello перед чтением ключа. Локальная копия ключа хранилища зашифрована через AES-256-GCM. Случайный ключ для этого шифрования защищён через Windows DPAPI с областью текущего пользователя. Подтверждение проверяется приложением, а DPAPI также доступен другим процессам с правами текущего пользователя. Настройка привязана к текущему пути, компьютеру и учётной записи Windows. Файл в другом месте или на другом устройстве можно открыть мастер-паролем и при необходимости настроить заново.
-- Для старой привязки WebAuthn PRF приложение сразу запрашивает мастер-пароль. Команда «Перенастроить Windows Hello» заменяет эту привязку после проверки мастер-пароля и системного подтверждения.
-- При смене пароля приложение готовит новую привязку Windows Hello по выбору пользователя. Новая привязка становится активной после записи файла с новой солью и новым ключом. Отмена подтверждения оставляет прежний пароль и прежнюю привязку. При снятии флажка сохранения Windows Hello новый ключ доступен через новый мастер-пароль.
-- Отдельный сеанс для выдачи кода существует только в пределах одного запроса. В режиме «При запуске и каждом запросе» после разблокировки поиск работает по временно расшифрованным данным. Подтверждение выбора разрешает вычислить и скопировать один код для выбранной записи. После копирования или закрытия панели освобождаются ключ и расшифрованные данные.
-- Мастер-пароль и ключ существуют в памяти столько, сколько нужно выбранному режиму. В режиме «Только при запуске» разблокированное состояние живёт до блокировки или выхода. Реализация сводит к минимуму копии чувствительных данных и очищает управляемые ею изменяемые буферы. Команда «Выйти» и блокировка отменяют открытые запросы.
-- Журналы, настройки приложения вне хранилища, уведомления и диагностические сообщения не содержат пароли, секреты, ссылки импорта или коды. Генерация, поиск и разбор QR-кодов работают локально.
-- Приложение помещает код в буфер обмена для ручной вставки. В Windows при записи выставляются флаги исключения из системной истории и облачной синхронизации. Таймер очищает буфер, только если в нём остался скопированный код. Когда приложение не может отслеживать изменения буфера, оно сообщает, что код останется там до следующей замены. Даже при очистке менеджер буфера может успеть сохранить код. В Windows используются [форматы исключения из истории](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) и [номер изменения буфера](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber).
+## Passwords, secrets, and codes in use
 
-## TOTP и импорт
+### Windows Hello
 
-Для типичной записи используются HMAC-SHA-1, шесть цифр и период 30 секунд. Импорт сохраняет явно заданные SHA-1, SHA-256 или SHA-512, шесть или восемь цифр и период от 5 до 300 секунд включительно. Ведущие нули сохраняются. Ошибки разбора и неподдерживаемые параметры отображаются до сохранения записи. [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) · [Формат Key URI](https://github.com/google/google-authenticator/wiki/Key-Uri-Format).
+Enable Windows Hello separately for each file after verifying its master password. TockPaste requests Windows Hello confirmation before reading the key. AES-256-GCM encrypts a local copy of the vault key. Windows DPAPI protects the random key used for that encryption under the current user’s account.
+
+TockPaste enforces the confirmation step. Other processes running as the same Windows user can also access DPAPI. The setup is specific to the file path, computer, and Windows account. If you move the file or switch devices, open it with the master password and set up Windows Hello again if you want to use it.
+
+For a legacy WebAuthn PRF binding, TockPaste prompts for the master password immediately. **Set up Windows Hello again** replaces the old binding after master password verification and system confirmation.
+
+When changing the password, you can choose to keep Windows Hello. TockPaste prepares a new binding and activates it after saving the file with the new salt and key. Canceling confirmation keeps the previous password and binding. If you clear the option to keep Windows Hello, use the new master password to unlock the vault.
+
+### Unlock sessions
+
+- **At startup and for every request.** A code request has its own temporary session. Once you unlock, search runs against temporarily decrypted data. Confirming a selection allows TockPaste to calculate and copy one code for that record. Copying the code or closing the panel releases the key and decrypted contents.
+- **Only at startup.** The vault stays unlocked until you lock it or quit. TockPaste keeps the master password and key in memory only as long as the chosen mode requires, minimizes copies of sensitive data, and clears mutable buffers under its control. Locking the vault or choosing **Quit** cancels pending requests.
+
+Logs, settings outside the vault, notifications, and diagnostics exclude passwords, secrets, import links, and codes. Code generation, search, and QR decoding run locally.
+
+### Clipboard
+
+TockPaste copies the code to the clipboard for you to paste manually. On Windows, it requests exclusion from clipboard history and cloud sync. A timer clears the clipboard only if it still contains the copied code. If TockPaste cannot track clipboard changes, it tells you the code will remain until something replaces it. A clipboard manager may save a code before TockPaste clears it.
+
+Windows integration uses [clipboard history exclusion formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) and the [clipboard sequence number](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber).
+
+## TOTP and import
+
+A typical record uses HMAC-SHA-1, six digits, and a 30-second period. Import preserves explicit settings for SHA-1, SHA-256, or SHA-512, six or eight digits, and periods from 5 to 300 seconds inclusive. Leading zeros are preserved. TockPaste reports parsing errors and unsupported parameters before saving the record. See [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) and the [Key URI format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format).

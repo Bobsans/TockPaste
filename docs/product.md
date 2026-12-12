@@ -1,52 +1,77 @@
-# Продукт и интерфейс
+# TockPaste user guide
 
-## Быстрое копирование кода
+## Copy a code quickly
 
-1. В Windows пользователь нажимает `Ctrl+Alt+O`. Сочетание можно записать прямо в поле настроек. Если глобальное сочетание недоступно, панель открывается командой «Найти и скопировать код» в настройках.
-2. Открывается компактная панель с фокусом в строке поиска. Когда нужен мастер-пароль, в этой же панели сначала открывается разблокировка. После успешного ввода фокус попадает в поиск.
-3. Поиск отображает совпадения по сервису, названию записи и аккаунту. Стрелки меняют выделение, `Esc` закрывает панель. При открытии панель выделяет первую строку списка. При одинаковых названиях различить записи помогает подпись аккаунта.
-4. Нажмите `Enter` или щёлкните по записи, чтобы скопировать код в буфер обмена. Подпись внизу панели напоминает о клавише `Enter`. Если до смены кода осталось меньше трёх секунд, панель показывает индикатор и дожидается нового кода. После копирования панель закрывается.
-5. Пользователь вручную вставляет код в нужное поле, например клавишами `Ctrl+V` в Windows.
+1. On Windows or Linux with X11, press `Ctrl+Alt+O`. On Wayland, use the shortcut you confirmed in the system dialog. On any platform, click the magnifying glass in the title bar. If the global shortcut is unavailable, you can also use **Find and copy a code** in Settings.
+2. The quick panel opens with the search field focused. If you need to unlock the vault, enter the master password in the panel first. Focus moves to search after you unlock.
+3. Search by service, record title, or account. The first match is selected automatically. Use the arrow keys to select another record or `Esc` to close the panel. Check the account label to distinguish records with the same title.
+4. Press `Enter` or click a record to copy its code. The footer shows the keyboard shortcut. If the code expires in less than three seconds, the panel shows a progress indicator and waits for a new code. The panel closes after copying.
+5. Paste the code into the destination field yourself, for example with `Ctrl+V` on Windows.
 
-## Панель и основное окно
+## Quick panel and main window
 
-В Windows панель открывается на мониторе, где находится указатель мыши. Панель должна помещаться на экране при системном масштабировании и на мониторах с разным DPI.
+On Windows, the quick panel opens on the monitor with the pointer. It should fit on screen at different display scales, including setups with different DPI settings on each monitor.
 
 ```text
 ┌─────────────────────────────────────┐
-│ Поиск по сервису или аккаунту       │
+│ Search by service or account        │
 ├─────────────────────────────────────┤
-│ › GitHub        личный              │
-│   GitHub        рабочий             │
-│   Microsoft    личный               │
+│ › GitHub        Personal            │
+│   GitHub        Work                │
+│   Microsoft     Personal            │
 ├─────────────────────────────────────┤
-│ ↑ ↓ Выбор   Enter Копировать код  ⚙ │
+│ ↑ ↓ Select     Enter Copy code    ⚙ │
 └─────────────────────────────────────┘
 ```
 
-Внешний вид опирается на системную светлую и тёмную темы, чёткое выделение активной строки, свободные отступы и короткую анимацию открытия. Панель поддерживает режим высокой контрастности, управление клавиатурой и системное отключение анимации. В обеих формах списка рядом с каждой записью отображаются число секунд до смены кода и кольцо оставшегося времени. Код вычисляется для выбранной записи в момент копирования. В Windows подтверждение копирования появляется внизу экрана на мониторе с указателем мыши. Фон уведомления учитывает настройку прозрачности, текст и галочка остаются чёткими. Щелчки по уведомлению проходят в окно под ним.
+The panel follows the system’s light and dark themes, highlights the active row, and uses generous spacing and a short opening animation. It supports high contrast, keyboard navigation, and the system setting for disabling animations.
 
-В основном окне слева находятся поиск, сортировка и список записей. Справа открывается карточка выбранной записи. Точки в ней показывают длину кода. Кнопка копирования после успешной операции ненадолго меняет значок на галочку. Карандаш открывает редактирование. В меню «…» можно скопировать код, изменить запись или удалить её после подтверждения. Меню с именем хранилища позволяет создать хранилище, открыть другой файл или зашифрованную копию, сохранить копию открытого хранилища и посмотреть сведения о программе. Полный путь к файлу виден при наведении на имя хранилища.
+Both lists show the seconds remaining and a countdown ring next to each record. TockPaste calculates the selected record’s code when you copy it. On Windows, a confirmation appears at the bottom of the monitor with the pointer. Its background follows your transparency setting while the text and checkmark stay opaque. Clicks pass through to the window underneath.
 
-В разделе «Настройки → Приложение» можно выбрать системную, светлую или тёмную тему. Независимо от неё можно выбрать палитру «Песок» (по умолчанию), «Орбита», «Слои», «Искра» или «Графит». В тёмном режиме у «Графита» почти чёрный фон и серебристые акценты. Цвета интерфейса и песочных часов в окне и трее меняются сразу. Выбор сохраняется после перезапуска. Значок файла приложения остаётся песочным. В Windows при поддержке системного эффекта Acrylic доступна настройка «Прозрачность» от 0 до 46% с начальным значением 20%. При 0% фон непрозрачный. Карточка записи и формы ввода всегда остаются непрозрачными. Если эффект недоступен, приложение использует сплошной фон. В окне «О программе → Лицензии» доступны тексты лицензий TockPaste, значков Lucide, встроенных шрифтов и библиотек для текущей платформы. Поиск работает по названию компонента или лицензии. Тексты можно выделять и копировать без подключения к сети. Для сервисов используются цветные инициалы без загрузки изображений из сети.
+The main window shows search, sorting, and records on the left. The selected record’s details appear on the right. Dots indicate the length of the code. After copying, the button briefly shows a checkmark. Click the pencil to edit a record. The **…** menu lets you copy a code, edit a record, or delete it after confirmation.
 
-Чтобы добавить запись, введите секрет Base32 вручную, вставьте ссылку `otpauth://totp/…`, откройте PNG или JPEG с QR-кодом либо покажите QR-код камере. При переключении вкладок и раскрытии параметров TOTP меняется только высота окна. Предпросмотр камеры сохраняет пропорции кадра. При импорте одной записи проверьте сервис, аккаунт и параметры TOTP перед сохранением. Для пакетного переноса из Google Authenticator отсканируйте все QR-коды, проверьте найденные записи и подтвердите импорт.
+Click the vault name to create a vault, open another vault or encrypted backup, save a backup of the current vault, or view app information. Hover over the vault name to see its full path.
 
-В Windows иконка в трее по умолчанию видна. Опция «Показывать иконку в трее» в разделе «Приложение» действует сразу и сохраняется после перезапуска. При закрытии основного окна TockPaste продолжает работать в фоне. Чтобы вернуть иконку, откройте панель быстрого доступа и нажмите шестерёнку справа внизу. Настройки доступны и при заблокированном хранилище. Если сочетание клавиш недоступно, повторный запуск TockPaste откроет основное окно.
+## Add or import records
 
-Из меню трея можно открыть основное окно, посмотреть сведения о программе и выйти. Пункт «Заблокировать» появляется при открытом хранилище. Стрелки вверх и вниз выбирают пункт, Enter выполняет команду, Esc закрывает меню. В режиме высокой контрастности Windows используется системное меню.
+Click **+ Add** and enter a Base32 secret, paste an `otpauth://totp/…` link, open a PNG or JPEG containing a QR code, or scan a QR code with the camera. Switching tabs or expanding TOTP settings changes only the dialog’s height. The camera preview preserves the image’s aspect ratio.
 
-В разделе «Настройки → Приложение → Быстрый доступ» нажмите на сочетание клавиш, чтобы записать новое. В разделе «Безопасность» открытого хранилища можно сменить мастер-пароль и включить запрос разблокировки для каждого кода. В Windows здесь же находится переключатель Windows Hello. Изменения сохраняются сразу, «Готово» возвращает к записям.
+For a single record, review the service, account, and TOTP settings before saving. For a batch export from Google Authenticator, scan all the QR codes, review the records, and confirm the import.
 
-В разделе «Настройки → Приложение → Язык» можно выбрать один из 15 встроенных языков или подключённый перевод. Режим «Авто» выбирает первый поддерживаемый язык из списка языков ОС. При отсутствии совпадений используется английский. [Список языков и подключение своего перевода](../README.md#язык-интерфейса).
+## Appearance and licenses
 
-## Мастер-пароль
+In **Settings → Application**, choose **System**, **Light**, or **Dark**. You can independently select Sand (the default), Orbit, Layers, Spark, or Graphite. In dark mode, Graphite combines a nearly black background with silver accents. The colors and hourglass icons in the window and tray update immediately and persist across restarts. The executable’s icon stays Sand.
 
-| Режим | При запуске | При запросе кода |
+On Windows systems with Acrylic, **Transparency** ranges from 0% to 46% and defaults to 20%. At 0% the background is opaque. The record card and input forms always stay opaque. If Acrylic is unavailable, TockPaste uses a solid background.
+
+**About → Licenses** lists the licenses for TockPaste, Lucide icons, bundled fonts, and libraries for your platform. Search by component name or license, then select and copy text offline. Service icons use colored initials generated locally.
+
+## Shortcuts and system tray
+
+On Windows and Linux with X11, click the shortcut under **Settings → Application → Quick access**, press the new keys, and release them to save. Press `Esc` to cancel. On Wayland, the desktop manages the shortcut. If the GlobalShortcuts portal is unavailable, assign `/full/path/to/tockpaste --quick` as a custom keyboard shortcut in the desktop settings.
+
+**Show icon in system tray** is on by default on Windows and Linux. Changes apply immediately and persist across restarts.
+
+- **Windows.** Closing the main window leaves TockPaste running in the background. To restore a hidden icon, open the quick panel and click the gear in the lower right. Settings remain available while the vault is locked. If the shortcut is unavailable, launch TockPaste again to open the main window.
+- **Linux.** The desktop needs a StatusNotifierItem or AppIndicator tray. With an active icon, closing the window hides it on X11 and XWayland or minimizes it on native Wayland. If the tray service disappears, the hidden window reopens. If the icon is disabled or unavailable, closing the main window exits the app.
+
+The tray menu lets you open the main window, view **About**, or **Quit**. **Lock** appears when the vault is unlocked. Linux also offers **Quick panel**. On Windows, use the up and down arrows to select an action, `Enter` to run it, and `Esc` to close the menu. Windows uses the system menu in high contrast mode.
+
+## Language
+
+Under **Settings → Application → Language**, choose one of the 15 built-in languages or a translation you installed. **Auto** selects the first supported language in the operating system’s preference list and falls back to English. See [supported languages and custom translations](../README.md#languages).
+
+## Master password
+
+With a vault open, go to **Settings → Security** to change the master password or require a separate unlock for each code. On Windows, you can also enable Windows Hello here. Changes save immediately. Select **Done** to return to the records.
+
+| Mode | At startup | When requesting a code |
 | --- | --- | --- |
-| Только при запуске | Мастер-пароль открывает хранилище на время сеанса приложения | Панель сразу открывает поиск, пока хранилище открыто |
-| При запуске и каждом запросе | Мастер-пароль проверяется, затем ключ и содержимое освобождаются | Перед поиском требуется мастер-пароль. Разблокировка разрешает получить один код по выбранной записи |
+| Only at startup | The master password unlocks the vault for the app session | The panel opens directly to search while the vault is unlocked |
+| At startup and for every request | TockPaste verifies the master password, then releases the key and decrypted contents | Unlock before searching. Each unlock allows you to copy one code for the selected record |
 
-Предлагаемый начальный режим — «Только при запуске». Хранилище закрывается при ручной блокировке или при получении системного события блокировки сеанса. Следующий запрос потребует пароль. Пока приложение в трее и хранилище заблокировано, пароль можно ввести по горячей клавише или при открытии основного окна. В режиме «При запуске и каждом запросе» основное окно запрашивает пароль при открытии, а его сеанс редактирования не даёт разрешения получать коды без отдельного запроса.
+The default is **Only at startup**. Locking the vault manually or receiving a system session lock event on Windows ends the unlocked session. The next request requires another unlock. While TockPaste runs in the tray with a locked vault, use the shortcut or open the main window to unlock.
 
-Алгоритм TOTP использует системное время. Поддерживаемые параметры и способ хранения описаны в [документе о хранилище](security.md).
+In **At startup and for every request** mode, opening the main window requires the master password. Even while you can edit records, each code requires a separate unlock.
+
+TOTP uses the system clock. See [Vault and security](security.md) for supported parameters and storage details.

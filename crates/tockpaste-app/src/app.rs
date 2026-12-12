@@ -1013,6 +1013,14 @@ impl TockPaste {
         self.platform.clear_copy();
     }
 
+    pub fn hotkey_label(&self) -> &str {
+        #[cfg(target_os = "linux")]
+        if let Some(label) = self.platform.portal_binding() {
+            return label;
+        }
+        &self.preferences.hotkey
+    }
+
     pub fn show_root(&mut self, ctx: &egui::Context) {
         self.root_visible = true;
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
@@ -1053,8 +1061,13 @@ impl TockPaste {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        self.root_visible = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        #[cfg(target_os = "linux")]
+        if !crate::platform::use_x11() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            return;
+        }
+        self.root_visible = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         if let Some(quick) = &mut self.quick {
             quick.refocus();
@@ -1139,6 +1152,10 @@ impl TockPaste {
                     return;
                 }
             }
+        }
+        #[cfg(target_os = "linux")]
+        if !self.root_visible && !self.platform.can_run_in_background() {
+            self.show_root(ctx);
         }
         if !self.quick_busy() {
             self.finish_job(ctx);

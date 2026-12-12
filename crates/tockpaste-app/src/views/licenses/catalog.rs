@@ -28,6 +28,8 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("aho-corasick v1.1.5", "MIT", &[TEXTS[7]]),
     Component("allocator-api2 v0.2.22", "Apache-2.0", &[TEXTS[6]]),
     Component("arboard v3.7.0", "Apache-2.0", &[TEXTS[6]]),
+    #[cfg(target_os = "linux")]
+    Component("arc-swap v1.9.5", "Apache-2.0", &[TEXTS[6]]),
     Component("argon2 v0.5.3", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
     Component("as-raw-xcb-connection v1.0.1", "Apache-2.0", &[TEXTS[6]]),
@@ -132,6 +134,8 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("core_detect v1.0.0", "Apache-2.0", &[TEXTS[6]]),
     Component("cpufeatures v0.2.17", "Apache-2.0", &[TEXTS[6]]),
     Component("crc32fast v1.5.6", "Apache-2.0", &[TEXTS[6]]),
+    #[cfg(target_os = "linux")]
+    Component("crossbeam-queue v0.3.14", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
     Component("crossbeam-utils v0.8.23", "Apache-2.0", &[TEXTS[6]]),
     Component("crypto-common v0.1.7", "Apache-2.0", &[TEXTS[6]]),
@@ -242,29 +246,31 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("image v0.25.10", "Apache-2.0", &[TEXTS[6]]),
     Component("inout v0.1.4", "Apache-2.0", &[TEXTS[6]]),
     Component("itoa v1.0.19", "Apache-2.0", &[TEXTS[6]]),
+    #[cfg(target_os = "linux")]
+    Component("ksni v0.3.9", "Unlicense", &[TEXTS[30]]),
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     Component("libc v0.2.191", "Apache-2.0", &[TEXTS[6]]),
-    Component("libloading v0.8.9", "ISC", &[TEXTS[30]]),
+    Component("libloading v0.8.9", "ISC", &[TEXTS[31]]),
     #[cfg(target_os = "linux")]
-    Component("linux-raw-sys v0.12.1", "Apache-2.0", &[TEXTS[6], TEXTS[31]]),
+    Component("linux-raw-sys v0.12.1", "Apache-2.0", &[TEXTS[6], TEXTS[32]]),
     #[cfg(target_os = "linux")]
-    Component("linux-raw-sys v0.4.15", "Apache-2.0", &[TEXTS[6], TEXTS[31]]),
+    Component("linux-raw-sys v0.4.15", "Apache-2.0", &[TEXTS[6], TEXTS[32]]),
     Component("litemap v0.8.3", "Unicode-3.0", &[TEXTS[29]]),
     Component("lock_api v0.4.14", "Apache-2.0", &[TEXTS[6]]),
     Component("log v0.4.35", "Apache-2.0", &[TEXTS[6]]),
-    Component("lru v0.16.4", "MIT", &[TEXTS[32]]),
+    Component("lru v0.16.4", "MIT", &[TEXTS[33]]),
     #[cfg(target_os = "macos")]
     Component("malloc_buf v0.0.6", "MIT", &[TEXTS[10]]),
     Component("memchr v2.8.4", "MIT", &[TEXTS[7]]),
     #[cfg(target_os = "linux")]
     Component("memmap2 v0.9.12", "Apache-2.0", &[TEXTS[6]]),
-    Component("memoffset v0.9.1", "MIT", &[TEXTS[33]]),
+    Component("memoffset v0.9.1", "MIT", &[TEXTS[34]]),
     #[cfg(target_os = "macos")]
     Component("metal v0.18.0", "Apache-2.0", &[TEXTS[6]]),
     Component("miniz_oxide v0.8.9", "Apache-2.0", &[TEXTS[6]]),
     Component("miniz_oxide v0.9.1", "Apache-2.0", &[TEXTS[6]]),
     Component("moxcms v0.8.1", "Apache-2.0", &[TEXTS[6]]),
-    Component("nanorand v0.7.0", "Zlib", &[TEXTS[34]]),
+    Component("nanorand v0.7.0", "Zlib", &[TEXTS[35]]),
     Component("nohash-hasher v0.2.0", "Apache-2.0", &[TEXTS[6]]),
     Component("nokhwa v0.10.11", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
@@ -308,12 +314,12 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("once_cell v1.21.4", "Apache-2.0", &[TEXTS[6]]),
     Component("opaque-debug v0.3.1", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    Component("option-ext v0.2.0", "MPL-2.0", &[TEXTS[35]]),
+    Component("option-ext v0.2.0", "MPL-2.0", &[TEXTS[36]]),
     #[cfg(target_os = "linux")]
     Component("ordered-stream v0.2.0", "Apache-2.0", &[TEXTS[6]]),
     Component("owned_ttf_parser v0.25.1", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("parking v2.2.1", "Apache-2.0", &[TEXTS[6], TEXTS[36]]),
+    Component("parking v2.2.1", "Apache-2.0", &[TEXTS[6], TEXTS[37]]),
     Component("parking_lot v0.12.5", "Apache-2.0", &[TEXTS[6]]),
     Component("parking_lot_core v0.9.12", "Apache-2.0", &[TEXTS[6]]),
     Component("password-hash v0.5.0", "Apache-2.0", &[TEXTS[6]]),
@@ -340,22 +346,22 @@ pub(super) static COMPONENTS: &[Component] = &[
     #[cfg(target_os = "linux")]
     Component("quote v1.0.47", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("rand v0.9.5", "Apache-2.0", &[TEXTS[6], TEXTS[37]]),
+    Component("rand v0.9.5", "Apache-2.0", &[TEXTS[6], TEXTS[38]]),
     #[cfg(target_os = "linux")]
-    Component("rand_chacha v0.9.0", "Apache-2.0", &[TEXTS[6], TEXTS[37]]),
-    Component("rand_core v0.6.4", "Apache-2.0", &[TEXTS[6], TEXTS[37]]),
+    Component("rand_chacha v0.9.0", "Apache-2.0", &[TEXTS[6], TEXTS[38]]),
+    Component("rand_core v0.6.4", "Apache-2.0", &[TEXTS[6], TEXTS[38]]),
     #[cfg(target_os = "linux")]
-    Component("rand_core v0.9.5", "Apache-2.0", &[TEXTS[6], TEXTS[37]]),
+    Component("rand_core v0.9.5", "Apache-2.0", &[TEXTS[6], TEXTS[38]]),
     Component("raw-window-handle v0.6.2", "Apache-2.0", &[TEXTS[6]]),
     Component("regex v1.13.2", "Apache-2.0", &[TEXTS[6]]),
     Component("regex-automata v0.4.19", "Apache-2.0", &[TEXTS[6]]),
     Component("regex-syntax v0.8.12", "Apache-2.0", &[TEXTS[6]]),
-    Component("rfd v0.15.4", "MIT", &[TEXTS[38]]),
-    Component("rqrr v0.10.1", "Apache-2.0 + ISC", &[TEXTS[39], TEXTS[6]]),
+    Component("rfd v0.15.4", "MIT", &[TEXTS[39]]),
+    Component("rqrr v0.10.1", "Apache-2.0 + ISC", &[TEXTS[40], TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("rustix v0.38.44", "Apache-2.0", &[TEXTS[6], TEXTS[40]]),
+    Component("rustix v0.38.44", "Apache-2.0", &[TEXTS[6], TEXTS[41]]),
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    Component("rustix v1.1.6", "Apache-2.0", &[TEXTS[6], TEXTS[40]]),
+    Component("rustix v1.1.6", "Apache-2.0", &[TEXTS[6], TEXTS[41]]),
     Component("rxing v0.9.4", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
     Component("scoped-tls v1.0.1", "Apache-2.0", &[TEXTS[6]]),
@@ -367,71 +373,73 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("sha2 v0.10.9", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
     Component("signal-hook-registry v1.4.9", "Apache-2.0", &[TEXTS[6]]),
-    Component("simd-adler32 v0.3.10", "MIT", &[TEXTS[41]]),
+    Component("simd-adler32 v0.3.10", "MIT", &[TEXTS[42]]),
     Component("simdutf8 v0.1.5", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("slab v0.4.12", "MIT", &[TEXTS[42]]),
+    Component("slab v0.4.12", "MIT", &[TEXTS[43]]),
     Component("smallvec v1.16.6", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
     Component("smithay-client-toolkit v0.19.2", "MIT", &[TEXTS[13]]),
     #[cfg(target_os = "linux")]
     Component("smithay-client-toolkit v0.20.0", "MIT", &[TEXTS[13]]),
     #[cfg(target_os = "linux")]
-    Component("smithay-clipboard v0.7.3", "MIT", &[TEXTS[43]]),
+    Component("smithay-clipboard v0.7.3", "MIT", &[TEXTS[44]]),
     Component("smol_str v0.2.2", "Apache-2.0", &[TEXTS[6]]),
-    Component("spin v0.9.9", "MIT", &[TEXTS[44]]),
+    Component("spin v0.9.9", "MIT", &[TEXTS[45]]),
     Component("stable_deref_trait v1.2.1", "Apache-2.0", &[TEXTS[6]]),
     Component("static_assertions v1.1.0", "Apache-2.0", &[TEXTS[6]]),
-    Component("subtle v2.6.1", "BSD-3-Clause", &[TEXTS[45]]),
+    Component("subtle v2.6.1", "BSD-3-Clause", &[TEXTS[46]]),
     #[cfg(target_os = "linux")]
     Component("syn v3.0.10", "Apache-2.0", &[TEXTS[6]]),
+    #[cfg(target_os = "linux")]
+    Component("task-local v0.1.1", "Apache-2.0", &[TEXTS[6]]),
     Component("tempfile v3.27.0", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
     Component("thiserror v1.0.69", "Apache-2.0", &[TEXTS[6]]),
     Component("thiserror v2.0.21", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "macos")]
-    Component("tiff v0.11.3", "MIT", &[TEXTS[46]]),
+    Component("tiff v0.11.3", "MIT", &[TEXTS[47]]),
     Component("tinystr v0.8.5", "Unicode-3.0", &[TEXTS[29]]),
-    Component("totp-rs v5.7.2", "MIT", &[TEXTS[47]]),
-    Component("tracing v0.1.44", "MIT", &[TEXTS[48]]),
-    Component("tracing-core v0.1.36", "MIT", &[TEXTS[48]]),
+    Component("totp-rs v5.7.2", "MIT", &[TEXTS[48]]),
+    Component("tracing v0.1.44", "MIT", &[TEXTS[49]]),
+    Component("tracing-core v0.1.36", "MIT", &[TEXTS[49]]),
     Component("ttf-parser v0.25.1", "Apache-2.0", &[TEXTS[6]]),
     Component("typenum v1.20.1", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("unicode-ident v1.0.27", "Apache-2.0 + Unicode-3.0", &[TEXTS[49], TEXTS[6]]),
-    Component("unicode-segmentation v1.14.0", "Apache-2.0", &[TEXTS[6], TEXTS[50]]),
+    Component("unicode-ident v1.0.27", "Apache-2.0 + Unicode-3.0", &[TEXTS[50], TEXTS[6]]),
+    Component("unicode-segmentation v1.14.0", "Apache-2.0", &[TEXTS[6], TEXTS[51]]),
     Component("universal-hash v0.5.1", "Apache-2.0", &[TEXTS[6]]),
     Component("url v2.5.9", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("urlencoding v2.1.3", "MIT", &[TEXTS[51]]),
-    Component("utf8_iter v1.1.0", "Apache-2.0", &[TEXTS[6], TEXTS[52]]),
-    Component("utf_types v1.0.0", "Apache-2.0", &[TEXTS[6], TEXTS[53]]),
+    Component("urlencoding v2.1.3", "MIT", &[TEXTS[52]]),
+    Component("utf8_iter v1.1.0", "Apache-2.0", &[TEXTS[6], TEXTS[53]]),
+    Component("utf_types v1.0.0", "Apache-2.0", &[TEXTS[6], TEXTS[54]]),
     #[cfg(target_os = "linux")]
     Component("uuid v1.29.3", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("v4l v0.14.0", "MIT", &[TEXTS[54]]),
+    Component("v4l v0.14.0", "MIT", &[TEXTS[55]]),
     #[cfg(target_os = "linux")]
-    Component("v4l2-sys-mit v0.3.0", "MIT", &[TEXTS[54]]),
+    Component("v4l2-sys-mit v0.3.0", "MIT", &[TEXTS[55]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-backend v0.3.17", "MIT", &[TEXTS[55]]),
+    Component("wayland-backend v0.3.17", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-client v0.31.15", "MIT", &[TEXTS[55]]),
+    Component("wayland-client v0.31.15", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-csd-frame v0.3.0", "MIT", &[TEXTS[56]]),
+    Component("wayland-csd-frame v0.3.0", "MIT", &[TEXTS[57]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-cursor v0.31.14", "MIT", &[TEXTS[55]]),
+    Component("wayland-cursor v0.31.14", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-protocols v0.32.13", "MIT", &[TEXTS[55]]),
+    Component("wayland-protocols v0.32.13", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-protocols-experimental v20250721.0.1", "MIT", &[TEXTS[55]]),
+    Component("wayland-protocols-experimental v20250721.0.1", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-protocols-misc v0.3.12", "MIT", &[TEXTS[55]]),
+    Component("wayland-protocols-misc v0.3.12", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-protocols-plasma v0.3.12", "MIT", &[TEXTS[55]]),
+    Component("wayland-protocols-plasma v0.3.12", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-protocols-wlr v0.3.12", "MIT", &[TEXTS[55]]),
+    Component("wayland-protocols-wlr v0.3.12", "MIT", &[TEXTS[56]]),
     #[cfg(target_os = "linux")]
-    Component("wayland-sys v0.31.11", "MIT", &[TEXTS[55]]),
+    Component("wayland-sys v0.31.11", "MIT", &[TEXTS[56]]),
     Component("web-time v1.1.0", "Apache-2.0", &[TEXTS[6]]),
     Component("webbrowser v1.2.8", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "macos")]
@@ -484,7 +492,7 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("windows_x86_64_msvc v0.52.6", "Apache-2.0", &[TEXTS[6]]),
     Component("winit v0.30.13", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("winnow v1.0.5", "MIT", &[TEXTS[57]]),
+    Component("winnow v1.0.5", "MIT", &[TEXTS[58]]),
     Component("writeable v0.6.4", "Unicode-3.0", &[TEXTS[29]]),
     #[cfg(target_os = "linux")]
     Component("x11-dl v2.21.0", "MIT", &[TEXTS[24]]),
@@ -493,22 +501,22 @@ pub(super) static COMPONENTS: &[Component] = &[
     #[cfg(target_os = "linux")]
     Component("x11rb-protocol v0.13.2", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("xcursor v0.3.12", "MIT", &[TEXTS[58]]),
+    Component("xcursor v0.3.12", "MIT", &[TEXTS[59]]),
     #[cfg(target_os = "linux")]
-    Component("xkbcommon-dl v0.4.2", "MIT", &[TEXTS[59]]),
+    Component("xkbcommon-dl v0.4.2", "MIT", &[TEXTS[60]]),
     #[cfg(target_os = "linux")]
     Component("xkeysym v0.2.1", "Apache-2.0", &[TEXTS[6]]),
     Component("yoke v0.8.4", "Unicode-3.0", &[TEXTS[29]]),
     #[cfg(target_os = "linux")]
-    Component("zbus v5.19.0", "MIT", &[TEXTS[60]]),
+    Component("zbus v5.19.0", "MIT", &[TEXTS[61]]),
     #[cfg(target_os = "linux")]
     Component("zbus-lockstep v0.5.2", "MIT", &[TEXTS[24]]),
     #[cfg(target_os = "linux")]
-    Component("zbus_names v4.3.5", "MIT", &[TEXTS[60]]),
+    Component("zbus_names v4.3.5", "MIT", &[TEXTS[61]]),
     #[cfg(target_os = "linux")]
-    Component("zbus_xml v5.2.1", "MIT", &[TEXTS[60]]),
+    Component("zbus_xml v5.2.1", "MIT", &[TEXTS[61]]),
     #[cfg(target_os = "linux")]
-    Component("zcheapstr v1.4.0", "MIT", &[TEXTS[61]]),
+    Component("zcheapstr v1.4.0", "MIT", &[TEXTS[62]]),
     Component("zerocopy v0.8.66", "Apache-2.0", &[TEXTS[6]]),
     Component("zerofrom v0.1.8", "Unicode-3.0", &[TEXTS[29]]),
     Component("zeroize v1.9.2", "Apache-2.0", &[TEXTS[6]]),
@@ -518,7 +526,7 @@ pub(super) static COMPONENTS: &[Component] = &[
     Component("zune-core v0.5.4", "Apache-2.0", &[TEXTS[6]]),
     Component("zune-jpeg v0.5.15", "Apache-2.0", &[TEXTS[6]]),
     #[cfg(target_os = "linux")]
-    Component("zvariant v5.15.1", "MIT", &[TEXTS[60]]),
+    Component("zvariant v5.15.1", "MIT", &[TEXTS[61]]),
     #[cfg(target_os = "linux")]
     Component("zvariant_utils v4.2.0", "MIT", &[TEXTS[24]]),
 ];
@@ -555,6 +563,7 @@ const TEXTS: &[&str] = &[
     "The MIT License (MIT)\n\nCopyright (c) 2015 Bartłomiej Kamiński\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
     "Copyright © 2022 Kirill Chibisov\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the “Software”), to deal\nin the Software without restriction, including without limitation the rights to\nuse, copy, modify, merge, publish, distribute, sublicense, and/or sell copies\nof the Software, and to permit persons to whom the Software is furnished to do\nso, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL\nTHE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
     "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE\n\nCopyright © 2020-2024 Unicode, Inc.\n\nNOTICE TO USER: Carefully read the following legal agreement. BY\nDOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR\nSOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE\nTERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT\nDOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.\n\nPermission is hereby granted, free of charge, to any person obtaining a\ncopy of data files and any associated documentation (the \"Data Files\") or\nsoftware and any associated documentation (the \"Software\") to deal in the\nData Files or Software without restriction, including without limitation\nthe rights to use, copy, modify, merge, publish, distribute, and/or sell\ncopies of the Data Files or Software, and to permit persons to whom the\nData Files or Software are furnished to do so, provided that either (a)\nthis copyright and permission notice appear with all copies of the Data\nFiles or Software, or (b) this copyright and permission notice appear in\nassociated Documentation.\n\nTHE DATA FILES AND SOFTWARE ARE PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY\nKIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF\nTHIRD PARTY RIGHTS.\n\nIN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE\nBE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,\nOR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,\nWHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,\nARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA\nFILES OR SOFTWARE.\n\nExcept as contained in this notice, the name of a copyright holder shall\nnot be used in advertising or otherwise to promote the sale, use or other\ndealings in these Data Files or Software without prior written\nauthorization of the copyright holder.\n\nSPDX-License-Identifier: Unicode-3.0\n\n—\n\nPortions of ICU4X may have been adapted from ICU4C and/or ICU4J.\nICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.",
+    "This is free and unencumbered software released into the public domain.\n\nAnyone is free to copy, modify, publish, use, compile, sell, or\ndistribute this software, either in source code form or as a compiled\nbinary, for any purpose, commercial or non-commercial, and by any\nmeans.\n\nIn jurisdictions that recognize copyright laws, the author or authors\nof this software dedicate any and all copyright interest in the\nsoftware to the public domain. We make this dedication for the benefit\nof the public at large and to the detriment of our heirs and\nsuccessors. We intend this dedication to be an overt act of\nrelinquishment in perpetuity of all present and future rights to this\nsoftware under copyright law.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR\nOTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,\nARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR\nOTHER DEALINGS IN THE SOFTWARE.\n\nFor more information, please refer to <http://unlicense.org/>",
     "Copyright © 2015, Simonas Kazlauskas\n\nPermission to use, copy, modify, and/or distribute this software for any purpose with or without\nfee is hereby granted, provided that the above copyright notice and this permission notice appear\nin all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS\nSOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE\nAUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,\nNEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF\nTHIS SOFTWARE.",
     "Short version for non-lawyers:\n\n`linux-raw-sys` is triple-licensed under Apache 2.0 with the LLVM Exception,\nApache 2.0, and MIT terms.\n\n\nLonger version:\n\nCopyrights in the `linux-raw-sys` project are retained by their contributors.\nNo copyright assignment is required to contribute to the `linux-raw-sys`\nproject.\n\nSome files include code derived from Rust's `libstd`; see the comments in\nthe code for details.\n\nExcept as otherwise noted (below and/or in individual files), `linux-raw-sys`\nis licensed under:\n\n - the Apache License, Version 2.0, with the LLVM Exception\n   <LICENSE-Apache-2.0_WITH_LLVM-exception> or\n   <http://llvm.org/foundation/relicensing/LICENSE.txt>\n - the Apache License, Version 2.0\n   <LICENSE-APACHE> or\n   <http://www.apache.org/licenses/LICENSE-2.0>,\n - or the MIT license\n   <LICENSE-MIT> or\n   <http://opensource.org/licenses/MIT>,\n\nat your option.",
     "MIT License\n\nCopyright (c) 2016 Jerome Froelich\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",

@@ -1735,11 +1735,7 @@ impl TockPaste {
                     self.lock();
                 }
                 let shortcut = if self.platform.hotkey_error().is_none() {
-                    format!(
-                        "{} · {}",
-                        locale.text("find_and_copy"),
-                        self.preferences.hotkey
-                    )
+                    format!("{} · {}", locale.text("find_and_copy"), self.hotkey_label())
                 } else {
                     locale.text("find_and_copy").to_owned()
                 };

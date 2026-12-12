@@ -72,6 +72,9 @@ def notices(package, roots):
             if len(files) != 1:
                 raise ValueError(f"Review MIT notice for {name}: {files}")
             texts.append(read(files[0]))
+    elif expression == "Unlicense":
+        license_id = expression
+        texts.append(read(root / "UNLICENSE"))
     elif expression == "BSL-1.0":
         license_id = expression
         texts.append(read(roots["error-code"] / "LICENSE"))

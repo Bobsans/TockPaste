@@ -227,8 +227,9 @@ impl TockPaste {
                         let spacing = ui.spacing_mut();
                         spacing.interact_size.y = 36.0;
                         spacing.button_padding.y = if compact { 5.0 } else { 7.0 };
-                        let tray_height = if cfg!(windows) { 36.0 } else { 0.0 };
-                        let gaps = if cfg!(windows) { 12.0 } else { 11.0 };
+                        let has_tray = cfg!(any(windows, target_os = "linux"));
+                        let tray_height = if has_tray { 36.0 } else { 0.0 };
+                        let gaps = if has_tray { 12.0 } else { 11.0 };
                         spacing.item_spacing.y = if compact {
                             ((height - 349.0 - tray_height) / gaps).clamp(2.0, 11.0)
                         } else {
@@ -307,7 +308,7 @@ impl TockPaste {
             }
         });
         self.hotkey_setting(ui);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let label = locale.text("show_tray_icon");
             setting_row(ui, ActionIcon::Window, label, |ui| {
@@ -319,6 +320,19 @@ impl TockPaste {
                     } else {
                         self.flash = Some((crate::locale::Message::new("tray_icon_error"), true));
                     }
+                }
+                #[cfg(target_os = "linux")]
+                if self.platform.tray_unavailable() {
+                    let error = locale.text("tray_icon_error");
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(error)
+                                .size(12.5)
+                                .color(ui.visuals().error_fg_color),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(error);
                 }
             });
         }
@@ -339,7 +353,7 @@ impl TockPaste {
                 egui::ViewportId::ROOT,
                 egui::ViewportCommand::Icon(Some(palette.icon())),
             );
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             self.platform.set_palette(palette);
             ui.ctx().request_repaint();
         }
@@ -455,7 +469,7 @@ impl TockPaste {
                 let label = match capture.as_deref() {
                     Some("") => locale.text("shortcut_press"),
                     Some(binding) => binding,
-                    None => self.preferences.hotkey.as_str(),
+                    None => self.hotkey_label(),
                 };
                 let field = if capture.is_some() {
                     ui.add_sized([180.0, 36.0], Button::selectable(true, label).truncate())

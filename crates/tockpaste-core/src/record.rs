@@ -64,15 +64,15 @@ pub struct Record {
 
 #[derive(Debug, Error)]
 pub enum RecordError {
-    #[error("Укажите сервис и аккаунт. Максимальная длина каждого поля — 256 байт")]
+    #[error("Enter a service and account. Each field can contain up to 256 bytes")]
     Names,
-    #[error("Проверьте секрет Base32. Он должен содержать от 10 до 128 байт после декодирования")]
+    #[error("Check the Base32 secret. It must contain 10 to 128 bytes after decoding")]
     Secret,
-    #[error("Поддерживаются SHA-1, SHA-256 и SHA-512, 6 или 8 цифр и период от 5 до 300 секунд")]
+    #[error("Use SHA-1, SHA-256, or SHA-512, 6 or 8 digits, and a period of 5 to 300 seconds")]
     Parameters,
-    #[error("Нужна корректная ссылка otpauth://totp/…")]
+    #[error("Enter a valid otpauth://totp/… link")]
     Uri,
-    #[error("Системное время задано неверно")]
+    #[error("The system clock is incorrect")]
     Clock,
 }
 

@@ -1,32 +1,33 @@
-# Кроссплатформенная архитектура
+# Cross-platform architecture
 
-## Rust и границы проекта
+## Rust workspace
 
-Cargo workspace состоит из двух пакетов. Ядро проходит тесты без оконной системы. Приложение собирает общий интерфейс и подключает системные функции для текущей ОС.
+The workspace contains two packages. The core runs its tests without a window system. The application provides the shared interface and integrates with the host operating system.
 
-| Пакет | Ответственность |
+| Package | Responsibilities |
 | --- | --- |
-| `tockpaste-core` | Модель записи, импорт Base32 и `otpauth://`, поиск, TOTP, шифрование, чтение и запись формата хранилища и правила выдачи кода. Для тестов генерация принимает заданное время |
-| `tockpaste-app` | Общее окно настроек, панель поиска и копирование кода в буфер обмена. Модуль `platform::windows` отвечает за интеграцию с Windows, а на других ОС используется общая реализация буфера обмена |
+| `tockpaste-core` | Record model, Base32 and `otpauth://` import, search, TOTP, encryption, vault file I/O, and rules for issuing codes. Tests can pass a fixed time to the code generator |
+| `tockpaste-app` | Settings, quick panel, and clipboard operations. The `platform::windows` and `platform::linux` modules handle desktop integration. Linux and macOS share a clipboard implementation |
 
-Системный модуль Windows регистрирует глобальное сочетание клавиш, управляет треем, сообщает о блокировке сеанса и работает с буфером обмена. Приложение определяет каталог данных по правилам ОС. Ядро читает общий формат хранилища и сохраняет его через временный файл в каталоге назначения. Платформенные зависимости объявляются в соответствующих `target`-секциях `Cargo.toml`.
+The Windows module registers the global shortcut, manages the tray icon, reports session locks, and handles the clipboard. The app follows the host system’s conventions for its data directory. The core reads the same vault format on every platform and saves through a temporary file in the destination directory. Platform-specific dependencies live in the appropriate `target` sections of `Cargo.toml`.
 
-## Интерфейс и зависимости
+## Interface and dependencies
 
-Нативный интерфейс использует `egui` с `eframe`, рендерером `glow` и поддержкой доступности `accesskit`. В Windows цикл событий ожидает ввода и запросов на перерисовку, когда приложение простаивает. Таймерам кодов нужна перерисовка на границе секунды, а события горячей клавиши, трея и завершения фоновой задачи запрашивают её сами. [Документация eframe](https://docs.rs/eframe/latest/eframe/) и [функции Cargo](https://docs.rs/crate/eframe/latest/features).
+The native interface uses `egui` with `eframe`, the `glow` renderer, and `accesskit` for accessibility. On Windows, the event loop waits for input or repaint requests while idle. Countdowns request a repaint at the next second boundary. Shortcut events, tray actions, and completed background tasks request their own repaints. See the [eframe documentation](https://docs.rs/eframe/latest/eframe/) and [Cargo features](https://docs.rs/crate/eframe/latest/features).
 
-- Для криптографии и TOTP ядро использует `argon2`, `aes-gcm`, `getrandom`, `zeroize` и `totp-rs`. Чтение QR из файлов и с камеры выполняет приложение.
-- Для глобального сочетания клавиш, событий сеанса, значка в трее и буфера обмена в Windows используются Win32 API. [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw).
-- Ядро работает синхронно с файловым хранилищем. Приложение выводит ключ в рабочем потоке, чтобы интерфейс оставался отзывчивым.
-- Храним `Cargo.lock` и явно включаем нужные функции зависимостей. При выборе GUI замеряем размер сборки, время появления панели и используемую память. Проверяем прямые и транзитивные зависимости через `cargo tree -e normal,build` и происхождение включённых функций через `cargo tree -e features`. Для каждой сборки фиксируем системные требования и проверяем запуск на чистой установке целевой ОС.
+- **Core.** The cryptography and TOTP dependencies are `argon2`, `aes-gcm`, `getrandom`, `zeroize`, and `totp-rs`. The app reads QR codes from files and cameras.
+- **Windows.** Win32 APIs handle global shortcuts, session events, the tray icon, and the clipboard. See [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw).
+- **Linux.** `ksni` registers the tray icon and menu over D-Bus. If the tray service disappears, the app restores the hidden window. On X11, `x11rb` registers the shortcut with `GrabKey`. In a Wayland session, `ashpd` requests a shortcut through GlobalShortcuts even if the windows use XWayland. The `tockpaste --quick` command uses the D-Bus session bus to open the quick panel.
+- **Storage.** The core uses synchronous file operations. The app derives the key on a worker thread to keep the interface responsive.
+- **Builds.** We commit `Cargo.lock` and enable the required dependency features explicitly. When evaluating a GUI, we measure binary size, panel startup time, and memory use. Inspect direct and transitive dependencies with `cargo tree -e normal,build` and trace feature activation with `cargo tree -e features`. Record system requirements for each build and test startup on a clean installation of the target OS.
 
-## Возможности на разных ОС
+## Platform support
 
-| Платформа | Текущие возможности | План интеграции |
+| Platform | Current features | Planned work |
 | --- | --- | --- |
-| Windows 11 | Трей, глобальное сочетание клавиш, копирование кода и разблокировка через Windows Hello | Проверка возможности автоматического ввода через Win32 при подтверждённом исходном поле |
-| macOS | Поиск и копирование из основного окна | Значок в строке меню. Автоматический ввод зависит от разрешения на отправку событий и проверки поля |
-| Linux с X11 | Поиск и копирование из основного окна | Проверка глобального сочетания, фокуса, ввода и трея на выбранных рабочих столах |
-| Linux с Wayland | Поиск и копирование из основного окна | Проверка портала `GlobalShortcuts` и системных возможностей для подтверждения исходного поля |
+| Windows 11 | System tray, global shortcut, clipboard, and Windows Hello unlock | Evaluate automatic entry through Win32 after verifying the original input field |
+| macOS | Search and copy from the main window | Add a menu bar icon. Automatic entry depends on event permissions and field verification |
+| Linux with X11 | Clipboard, configurable global shortcut, system tray, and window hiding with an active tray icon | Test focus and tray behavior across desktops |
+| Linux with Wayland | Clipboard, system shortcut where the GlobalShortcuts portal is available, and system tray. Closing to the tray hides the window under XWayland or minimizes it on native Wayland | Test shortcut configuration and window restoration across desktops |
 
-Пользователь вставляет скопированный код вручную на всех платформах. Для будущего автоматического ввода потребуется отдельно проверить возврат фокуса, идентификацию поля и разрешение на отправку событий. [Разрешение macOS на отправку событий](https://developer.apple.com/documentation/coregraphics/cgrequestposteventaccess()) · [GlobalShortcuts в Linux](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) · [RemoteDesktop в Linux](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).
+Users paste codes manually on every platform. Before implementing automatic entry, we need to verify focus restoration, field identity, and permission to send events. See [macOS event posting permission](https://developer.apple.com/documentation/coregraphics/cgrequestposteventaccess()), [GlobalShortcuts on Linux](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html), and [RemoteDesktop on Linux](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html).

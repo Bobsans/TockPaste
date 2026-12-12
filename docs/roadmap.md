@@ -1,35 +1,40 @@
-# План разработки
+# Roadmap
 
-## Текущее состояние
+## Current status
 
-Выпуски для Windows 11 x64 включают глобальную горячую клавишу, работу в трее, локальное хранилище и Windows Hello. Подтверждение выбора копирует свежий TOTP-код в буфер обмена, после чего пользователь вставляет его вручную. [История изменений](../CHANGELOG.md) · [Кроссплатформенная архитектура](architecture.md).
+Windows 11 x64 releases include a global shortcut, system tray support, a local vault, and Windows Hello. Linux supports a global shortcut and tray integration where the desktop provides the required services. On all platforms, confirming a selection copies a fresh TOTP code to the clipboard. The user pastes the code manually. See the [changelog](../CHANGELOG.md) and [cross-platform architecture](architecture.md).
 
-## Эксперимент с автоматическим вводом в Windows
+## Proposed automatic entry experiment on Windows
 
-Для будущего автоматического ввода запланирована отдельная проверка с тестовыми цифрами в Блокноте и браузере. Нужно убедиться, что панель открывается поверх обычных приложений, принимает поиск и надёжно возвращает ввод именно в исходное поле.
+Before implementing automatic entry, test with dummy digits in Notepad and a browser. Verify that the quick panel opens over ordinary applications, accepts search input, and reliably returns focus to the exact field that was active before the panel opened.
 
-План эксперимента предусматривает фиксацию окна назначения и признаков активного поля до открытия панели по сигналу [`RegisterHotKey`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey). Для нативных полей предстоит проверить [`GetGUIThreadInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo), для браузерных — UI Automation, поскольку несколько полей могут иметь общее Win32-окно. После закрытия панели нужно повторно проверить активное окно и поле. Тестовые цифры отправляются через [`SendInput`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) только после проверки цели и отпускания модификаторов. Если Windows отклоняет [`SetForegroundWindow`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow), уровень целевого процесса блокирует ввод или идентичность поля определить не удаётся, пользователю доступно явное копирование. Результат `SendInput` сообщает о передаче событий системе.
+1. When the shortcut registered through [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) fires, identify the destination window and active field before opening the panel.
+2. Evaluate [GetGUIThreadInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo) for native fields and UI Automation for browsers, where several fields can share one Win32 window.
+3. After the panel closes, verify the active window and field again. Send test digits through [SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) only after confirming the destination and waiting for the user to release all modifiers.
+4. Offer manual copying if Windows denies [SetForegroundWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow), the target process’s integrity level blocks input, or the field cannot be identified reliably. The return value of `SendInput` reports how many events entered the system input stream.
 
-## История первой версии
+## First release milestones
 
-| Этап | Результат |
+| Milestone | Outcome |
 | --- | --- |
-| 1. Панель Windows | Прототип общего окна на Rust, значок в трее, глобальная клавиша, фокус поиска, навигация и копирование кода |
-| 2. Записи и TOTP | Общее ядро без GUI, добавление, редактирование и удаление записей, импорт Base32, URI и QR-кодов, расчёт свежего кода |
-| 3. Хранилище | Один формат файла, оба режима мастер-пароля, блокировка, смена пароля, экспорт и восстановление копии |
-| 4. Сборка Windows | Настройка горячей клавиши, светлая и тёмная темы, тесты Windows x64 в CI и ZIP на GitHub Releases |
+| 1. Windows panel | Shared Rust window prototype, tray icon, global shortcut, search focus, navigation, and code copying |
+| 2. Records and TOTP | GUI-independent core, record creation, editing and deletion, Base32, URI and QR import, and fresh code generation |
+| 3. Vault | Shared file format, both master password modes, locking, password changes, backup export and restore |
+| 4. Windows build | Shortcut configuration, light and dark themes, Windows x64 tests in CI, and a ZIP archive on GitHub Releases |
 
-HOTP, облачная синхронизация и расширение браузера остаются возможными направлениями развития.
+## Possible next steps
 
-Для macOS и Linux первый пригодный к использованию сценарий — то же хранилище, поиск и ручное копирование. Затем добавляются глобальная клавиша, значок и автоматический ввод там, где их позволяет окружение. На Linux X11 и Wayland проверяются отдельно.
+HOTP, cloud sync, and a browser extension remain possible directions.
 
-## Критерии готовности
+For macOS, the plan includes a global shortcut and a menu bar icon. On Linux, test the tray, quick panel, and window restoration across desktops in separate X11 and Wayland sessions. Automatic entry depends on what each environment supports.
 
-- После перезапуска Windows приложение запускается в трее, если включён автозапуск. Настройка горячей клавиши переживает перезапуск, а конфликт сочетаний отображается в настройках.
-- После подтверждения выбора в буфер обмена попадает свежий код выбранного аккаунта. Ручная вставка проверена в Блокноте, Edge или Chrome и в форме обычного настольного приложения.
-- Коды сверены с тестовыми векторами RFC 6238, в том числе SHA-256, SHA-512 и ведущими нулями. Тесты охватывают границу периода, невалидные данные импорта и смещение системных часов. С тестовой записью проверено совпадение кодов с независимым аутентификатором.
-- В обоих режимах проверены запуск, разблокировка, отмена и повторный запрос. В строгом режиме каждое новое получение кода требует ввода пароля, включая копирование из основного окна или из трея.
-- Проверены повреждённый файл, неверный пароль, прерванное сохранение, смена пароля и открытие резервной копии на другой учётной записи Windows. Таймер очистки сохраняет любое новое содержимое, помещённое в буфер после кода.
-- Один эталонный зашифрованный файл с синтетическими секретами и паролем с кириллицей открывается тестами ядра на Windows, macOS и Linux. При появлении сборок для macOS и Linux проверяется перенос рабочего файла после записи на каждой из ОС.
+## Acceptance criteria
 
-Для эксперимента с автоматическим вводом отдельно проверяются поля с раздельными ячейками, закрытие окна назначения, переход в другое поле, отмена, блокировка сеанса, UAC и окна с повышенными правами. Если цель не подтверждается, проверяется переход к ручному копированию. При успешном автоматическом вводе содержимое буфера обмена должно сохраняться.
+- If autostart is enabled, TockPaste starts in the tray after Windows restarts. The shortcut survives restarts and Settings reports conflicts.
+- Confirming a selection copies a fresh code for the correct account. Test manual pasting in Notepad, Edge or Chrome, and a standard desktop form.
+- Compare generated codes with RFC 6238 test vectors, including SHA-256, SHA-512, and leading zeros. Cover period boundaries, invalid imports, and clock drift. Compare a test account’s codes with an independent authenticator.
+- Test startup, unlock, cancellation, and a second request in both modes. In per-request mode, every new code requires an unlock, including requests from the main window and tray.
+- Test a damaged vault, a wrong password, an interrupted save, a password change, and opening a backup under another Windows account. The clipboard timer must preserve anything copied after the code.
+- Run core tests on Windows, macOS, and Linux against the same encrypted reference file with synthetic secrets and a password containing Cyrillic characters. Save a working vault on each OS and verify that the other platforms can open it.
+
+For the automatic entry experiment, test split input fields, closing the destination window, switching fields, cancellation, session locking, UAC, and elevated windows. Verify that an unconfirmed destination leads to manual copying. Successful automatic entry must leave the clipboard unchanged.

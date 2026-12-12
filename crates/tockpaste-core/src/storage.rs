@@ -32,21 +32,21 @@ pub enum AccessMode {
 
 #[derive(Debug, Error)]
 pub enum StorageError {
-    #[error("Не удалось прочитать или записать файл: {0}")]
+    #[error("Could not read or write the file: {0}")]
     Io(#[from] io::Error),
-    #[error("Файл повреждён или имеет неподдерживаемый формат")]
+    #[error("The file is damaged or uses an unsupported format")]
     Format,
-    #[error("Не удалось открыть хранилище. Проверьте пароль и целостность файла")]
+    #[error("Could not open the vault. Check the password and file integrity")]
     Authentication,
-    #[error("Введите мастер-пароль длиной до 1024 байт")]
+    #[error("Enter a master password up to 1024 bytes long")]
     Password,
-    #[error("Не удалось выполнить шифрование")]
+    #[error("Encryption failed")]
     Encryption,
-    #[error("Файл хранилища изменился. Откройте его заново перед сохранением")]
+    #[error("The vault file changed. Reopen it before saving")]
     Changed,
-    #[error("Файл с таким именем уже существует")]
+    #[error("A file with that name already exists")]
     Exists,
-    #[error("Файл или число записей превышает допустимый размер")]
+    #[error("The file size or number of records exceeds the limit")]
     TooLarge,
     #[error(transparent)]
     InvalidRecord(#[from] RecordError),

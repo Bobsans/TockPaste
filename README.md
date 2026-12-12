@@ -5,101 +5,110 @@
 <h1 align="center">TockPaste</h1>
 
 <p align="center">
-  <strong>Входите в аккаунты, не доставая телефон</strong><br>
-  Бесплатный TOTP-аутентификатор для Windows, Linux и macOS.<br>
-  Работает офлайн. Без регистрации и облачной синхронизации.
+  <strong>Sign in without reaching for your phone</strong><br>
+  A free TOTP authenticator for Windows, Linux, and macOS.<br>
+  Works offline. No sign-up or cloud sync.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Bobsans/TockPaste/releases/latest"><img alt="Последний выпуск" src="https://img.shields.io/github/v/release/Bobsans/TockPaste?label=release&amp;color=bd570f"></a>
-  <a href="https://github.com/Bobsans/TockPaste/releases"><img alt="Всего скачиваний" src="https://img.shields.io/github/downloads/Bobsans/TockPaste/total?color=237867"></a>
-  <a href="https://github.com/Bobsans/TockPaste/actions/workflows/ci.yml"><img alt="Состояние сборки" src="https://github.com/Bobsans/TockPaste/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-47638c"></a>
+  <a href="https://github.com/Bobsans/TockPaste/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Bobsans/TockPaste?label=release&amp;color=bd570f"></a>
+  <a href="https://github.com/Bobsans/TockPaste/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Bobsans/TockPaste/total?color=237867"></a>
+  <a href="https://github.com/Bobsans/TockPaste/actions/workflows/ci.yml"><img alt="Build status" src="https://github.com/Bobsans/TockPaste/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-47638c"></a>
 </p>
 
 <p align="center">
-  <strong><a href="#скачать">Скачать TockPaste</a></strong> ·
-  <a href="#первый-запуск">Первый запуск</a> ·
-  <a href="#перенос-из-google-authenticator">Перенос из Google Authenticator</a> ·
-  <a href="CHANGELOG.md">Что нового</a>
+  <strong><a href="#download">Download TockPaste</a></strong> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#import-from-google-authenticator">Import from Google Authenticator</a> ·
+  <a href="CHANGELOG.md">What’s new</a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark.png">
-    <img src="docs/screenshots/light.png" width="900" alt="TockPaste с демонстрационными аккаунтами. Слева список с отсчётом времени, справа карточка GitHub и кнопка «Копировать код»">
+    <img src="docs/screenshots/light.png" width="900" alt="TockPaste with sample accounts, countdowns on the left, and the selected GitHub record and Copy code button on the right">
   </picture>
 </p>
 
-## Скачать
+## Download
 
-| Платформа | TockPaste 0.3.1 | После распаковки |
+| Platform | TockPaste 0.4.0 | After extracting |
 | --- | --- | --- |
-| **Windows** x64 | [Скачать ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-windows-x64.zip) | Запустите `tockpaste.exe` |
-| **Linux** x64 | [Скачать TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-linux-x64.tar.gz) | Выполните `./tockpaste` в папке приложения |
-| **macOS** Apple Silicon | [Скачать ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-macos-arm64.zip) | Откройте `TockPaste.app` |
+| Windows x64 | [Download ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-windows-x64.zip) | Run `tockpaste.exe` |
+| Linux x64 | [Download TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-linux-x64.tar.gz) | Run `./tockpaste` from the application directory |
+| macOS on Apple Silicon | [Download ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-macos-arm64.zip) | Open `TockPaste.app` |
 
-[Все версии и описания выпусков](https://github.com/Bobsans/TockPaste/releases)
+[All versions and release notes](https://github.com/Bobsans/TockPaste/releases)
 
-## От запроса до кода за несколько нажатий
+## Copy a code in a few keystrokes
 
-Сайт просит код? В Windows нажмите <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>O</kbd>, введите пару букв из названия сервиса и нажмите <kbd>Enter</kbd>. Панель закроется, а код останется в буфере обмена. Вставьте его в поле на сайте с помощью <kbd>Ctrl</kbd> + <kbd>V</kbd>.
+When a site asks for a code, press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>O</kbd> on Windows or Linux with X11. Type a few letters of the service name and press <kbd>Enter</kbd>. The quick panel closes and copies the code to your clipboard. Paste it into the site with <kbd>Ctrl</kbd> + <kbd>V</kbd>.
 
-На любой платформе панель открывается по кнопке с лупой в заголовке окна. Можно сразу выбрать запись в списке и нажать **Копировать код**.
+On any platform, click the magnifying glass in the title bar to open the quick panel. You can also select a record in the main window and click **Copy code**.
 
-- **Личный или рабочий?** Поиск учитывает сервис, название записи и аккаунт. Подпись под названием поможет выбрать нужную учётную запись, даже если у вас несколько логинов на одном сайте.
-- **Код вот-вот сменится?** Кольцо возле записи показывает оставшееся время. Если осталось меньше трёх секунд, TockPaste дождётся свежего кода и скопирует его.
-- **Нет интернета?** Код вычисляется на компьютере. Поиск и распознавание QR-кодов тоже работают локально.
-- **Компьютером пользуетесь не только вы?** Включите разблокировку перед каждым запросом кода. В Windows можно использовать Windows Hello и вызывать панель, пока приложение работает в трее.
+- **Personal or work account?** Search by service, record title, or account. The account under each title helps you tell multiple logins for the same site apart.
+- **Code about to expire?** The ring next to each record shows the time left. With less than three seconds remaining, TockPaste waits for the next code and copies it.
+- **Offline?** TockPaste generates codes, searches records, and reads QR codes locally.
+- **Shared computer?** Enable **Require a password for every code**. On Windows, you can also unlock with Windows Hello and open the panel while TockPaste runs in the tray.
 
-## Первый запуск
+### Linux shortcuts and system tray
 
-1. Нажмите **Создать хранилище**, выберите, где сохранить файл `.tockpaste`, и задайте мастер-пароль. Если уже есть хранилище, откройте его.
-2. Нажмите **Добавить**. Покажите QR-код настройки камере, откройте изображение PNG или JPEG, вставьте ссылку `otpauth://totp/…` или введите секрет вручную.
-3. Проверьте название сервиса и аккаунт, сохраните запись и скопируйте код. Если вы настраиваете двухфакторную аутентификацию на сайте, вставьте код там для подтверждения.
+On Wayland, confirm the shortcut in the system dialog. If your desktop lacks the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html), assign a custom keyboard shortcut to `/full/path/to/tockpaste --quick` in your desktop settings.
 
-### Перенос из Google Authenticator
+The tray icon requires StatusNotifierItem or AppIndicator support. With an active tray icon, closing the window hides it on X11 and XWayland or minimizes it on native Wayland. Choose **Quit** from the tray menu to exit. If the icon is disabled or the tray is unavailable, closing the window exits TockPaste.
 
-В Google Authenticator выберите **Перенос аккаунтов → Экспорт аккаунтов** и отметьте нужные записи. В TockPaste нажмите **Добавить** и отсканируйте QR-код с экрана телефона. Если кодов несколько, отсканируйте их все, затем проверьте список и подтвердите импорт.
+## Getting started
 
-Проверьте вход в аккаунты, прежде чем удалять записи с телефона. QR-коды экспорта содержат секреты для генерации кодов. Не отправляйте их другим людям.
+1. Click **Create vault**, choose where to save the `.tockpaste` file, and set a master password. If you already have a vault, click **Open vault**.
+2. Click **+ Add**. Scan a setup QR code with your camera, open a PNG or JPEG image, paste an `otpauth://totp/…` link, or enter the secret manually.
+3. Check the service and account, save the record, and copy a code. If you’re setting up two-factor authentication, paste the code into the site to confirm setup.
 
-## Хранилище и резервные копии
+### Import from Google Authenticator
 
-Записи хранятся в зашифрованном файле на вашем компьютере. TockPaste использует AES-256-GCM для шифрования и Argon2id для получения ключа из мастер-пароля. [Как устроена защита хранилища и буфера обмена](docs/security.md)
+In Google Authenticator, choose **Transfer accounts → Export accounts** and select the accounts to move. In TockPaste, click **+ Add** and scan the QR code on your phone. If the export spans multiple QR codes, scan them all, review the list, and confirm the import.
 
-- **Создать копию.** Нажмите на имя хранилища и выберите **Сохранить копию…**. Храните копию отдельно от основного файла.
-- **Открыть на другом компьютере.** Перенесите копию и откройте её в TockPaste с мастер-паролем, который действовал при сохранении. Windows Hello привязана к устройству. Открытый файл становится активным, поэтому для восстановления лучше работать с дубликатом копии.
+Check that you can sign in before deleting any records from your phone. **Keep export QR codes private.** They contain the secrets needed to generate codes.
 
-## Оформление
+## Vault and backups
+
+TockPaste stores your records in an encrypted file on your computer. It derives the key from your master password using Argon2id and encrypts the vault with AES-256-GCM. [Learn how TockPaste protects your vault and clipboard](docs/security.md)
+
+- **Back up your vault.** Click the vault name and choose **Save backup…**. Store the backup separately from the original file.
+- **Open a backup on another computer.** Transfer the backup and open it with the master password you used when you saved it. Windows Hello stays on the original device. The file you open becomes your active vault, so work from a duplicate when restoring a backup.
+
+## Appearance
 
 <p>
-  <img src="crates/tockpaste-app/assets/tockpaste.png" alt="Песок" width="44">
-  <img src="crates/tockpaste-app/assets/tockpaste-orbit.png" alt="Орбита" width="44">
-  <img src="crates/tockpaste-app/assets/tockpaste-layers.png" alt="Слои" width="44">
-  <img src="crates/tockpaste-app/assets/tockpaste-spark.png" alt="Искра" width="44">
-  <img src="crates/tockpaste-app/assets/tockpaste-graphite.png" alt="Графит" width="44">
+  <img src="crates/tockpaste-app/assets/tockpaste.png" alt="Sand" width="44">
+  <img src="crates/tockpaste-app/assets/tockpaste-orbit.png" alt="Orbit" width="44">
+  <img src="crates/tockpaste-app/assets/tockpaste-layers.png" alt="Layers" width="44">
+  <img src="crates/tockpaste-app/assets/tockpaste-spark.png" alt="Spark" width="44">
+  <img src="crates/tockpaste-app/assets/tockpaste-graphite.png" alt="Graphite" width="44">
 </p>
 
-В разделе **Настройки → Приложение** выберите светлую, тёмную или системную тему и одну из пяти палитр — «Песок», «Орбита», «Слои», «Искра» или «Графит». Цвета и значок меняются сразу. В Windows с поддержкой Acrylic можно настроить прозрачность окна.
+In **Settings → Application**, choose the light, dark, or system theme. Pick a palette independently of the theme. Sand, Orbit, Layers, Spark, and Graphite each update the colors and hourglass icon immediately. On Windows systems that support Acrylic, you can also adjust window transparency.
 
-## Язык интерфейса
+## Languages
 
-Язык можно изменить в разделе **Настройки → Приложение → Язык**. Выбор применяется сразу и сохраняется между запусками. В режиме **Авто** TockPaste выбирает первый поддерживаемый язык из списка языков системы. Если совпадений нет, интерфейс открывается на английском.
+Choose **Settings → Application → Language** to change the interface immediately. TockPaste saves your choice. **Auto** uses the first supported language in your system’s preference list and falls back to English.
 
-Встроены 15 языков — английский, белорусский, испанский, итальянский, казахский, китайский (упрощённый), корейский, немецкий, польский, португальский (Бразилия), русский, турецкий, украинский, французский и японский.
+TockPaste includes 15 languages — Belarusian, Brazilian Portuguese, English, French, German, Italian, Japanese, Kazakh, Korean, Polish, Russian, Simplified Chinese, Spanish, Turkish, and Ukrainian.
 
 <details>
-<summary>Как подключить свой перевод</summary>
+<summary>Add your own translation</summary>
 
-Чтобы подключить новый язык, скопируйте [английский каталог](crates/tockpaste-app/locales/en.json) в папку `locales` рядом с `preferences.json`. В Windows это `%LOCALAPPDATA%\TockPaste\locales`. Назовите файл по коду языка строчными буквами, например `nl.json` или `pt-pt.json`. Встроенные переводы имеют приоритет над файлами с тем же кодом. Укажите название языка в `name`, переведите значения в `messages` и сохраните имена подстановок, таких как `{count}`. После перезапуска язык появится в списке. Пропущенные строки отображаются на английском.
+1. Copy the [English catalog](crates/tockpaste-app/locales/en.json) into the `locales` directory next to `preferences.json`. On Windows, use `%LOCALAPPDATA%\TockPaste\locales`.
+2. Name the file after the lowercase language code, such as `nl.json` or `pt-pt.json`. Built-in translations take precedence over files with the same code.
+3. Set `name` to the language name and translate the values in `messages`. Keep placeholders such as `{count}` intact.
+4. Restart TockPaste to see the language in the list. Missing strings appear in English.
 
 </details>
 
-## Помощь и обратная связь
+## Help and feedback
 
-[Руководство по интерфейсу](docs/product.md) · [Что нового](CHANGELOG.md) · [Сообщить об ошибке или предложить идею](https://github.com/Bobsans/TockPaste/issues)
+[User guide](docs/product.md) · [What’s new](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/Bobsans/TockPaste/issues)
 
-Не прикладывайте к отчёту об ошибке хранилище, QR-коды, ссылки настройки или мастер-пароль.
+Never attach your vault, QR codes, setup links, or master password to a bug report.
 
-[Сборка и выпуск](docs/development.md) · [Архитектура](docs/architecture.md) · [План разработки](docs/roadmap.md) · [Лицензия MIT](LICENSE)
+[Build and release](docs/development.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

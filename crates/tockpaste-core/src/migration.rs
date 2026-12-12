@@ -8,9 +8,9 @@ use crate::{Algorithm, Parameters, Record, RecordError};
 
 #[derive(Debug, Error)]
 pub enum MigrationError {
-    #[error("Не удалось прочитать QR экспорта Google Authenticator")]
+    #[error("Could not read the Google Authenticator export QR code")]
     Invalid,
-    #[error("Версия экспорта Google Authenticator {0} не поддерживается")]
+    #[error("Google Authenticator export version {0} is unsupported")]
     Version(i32),
 }
 
@@ -30,17 +30,17 @@ pub struct SkippedEntry {
 
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum SkipReason {
-    #[error("HOTP не поддерживается")]
+    #[error("HOTP is unsupported")]
     Hotp,
-    #[error("Неизвестный тип OTP")]
+    #[error("Unknown OTP type")]
     Type,
-    #[error("Алгоритм не поддерживается")]
+    #[error("Unsupported algorithm")]
     Algorithm,
-    #[error("Количество цифр не поддерживается")]
+    #[error("Unsupported number of digits")]
     Digits,
-    #[error("Длина секрета не поддерживается")]
+    #[error("Unsupported secret length")]
     Secret,
-    #[error("Некорректное название сервиса или аккаунта")]
+    #[error("Invalid service or account name")]
     Names,
 }
 
