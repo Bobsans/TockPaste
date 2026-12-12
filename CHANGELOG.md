@@ -2,7 +2,7 @@
 
 ## [Не выпущено]
 
-## [0.3.0] — 2026-12-12
+## [0.3.1] — 2026-12-12
 
 Впервые к выпуску TockPaste для Windows добавились готовые сборки для Linux и macOS. В приложении появились карточки аккаунтов, пять цветовых палитр и десять новых языков. Хранилище из версии 0.2.0 можно открыть без конвертации.
 
@@ -10,9 +10,9 @@
 
 | Платформа | Архив | Как запустить |
 | --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.0/tockpaste-v0.3.0-windows-x64.zip) | Распакуйте и запустите `tockpaste.exe` |
-| Linux x64 | [TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.3.0/tockpaste-v0.3.0-linux-x64.tar.gz) | Распакуйте и выполните `./tockpaste` |
-| macOS на Apple Silicon | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.0/tockpaste-v0.3.0-macos-arm64.zip) | Распакуйте и откройте `TockPaste.app` |
+| Windows x64 | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-windows-x64.zip) | Распакуйте и запустите `tockpaste.exe` |
+| Linux x64 | [TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-linux-x64.tar.gz) | Распакуйте и выполните `./tockpaste` |
+| macOS на Apple Silicon | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-macos-arm64.zip) | Распакуйте и откройте `TockPaste.app` |
 
 Глобальное сочетание клавиш, работа в трее и Windows Hello доступны только в Windows. На всех трёх платформах быструю панель можно открыть кнопкой с лупой в заголовке окна.
 

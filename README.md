@@ -33,11 +33,11 @@
 
 ## Скачать
 
-| Платформа | TockPaste 0.3.0 | После распаковки |
+| Платформа | TockPaste 0.3.1 | После распаковки |
 | --- | --- | --- |
-| **Windows** x64 | [Скачать ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.0/tockpaste-v0.3.0-windows-x64.zip) | Запустите `tockpaste.exe` |
-| **Linux** x64 | [Скачать TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.3.0/tockpaste-v0.3.0-linux-x64.tar.gz) | Выполните `./tockpaste` в папке приложения |
-| **macOS** Apple Silicon | [Скачать ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.0/tockpaste-v0.3.0-macos-arm64.zip) | Откройте `TockPaste.app` |
+| **Windows** x64 | [Скачать ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-windows-x64.zip) | Запустите `tockpaste.exe` |
+| **Linux** x64 | [Скачать TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-linux-x64.tar.gz) | Выполните `./tockpaste` в папке приложения |
+| **macOS** Apple Silicon | [Скачать ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-macos-arm64.zip) | Откройте `TockPaste.app` |
 
 [Все версии и описания выпусков](https://github.com/Bobsans/TockPaste/releases)
 

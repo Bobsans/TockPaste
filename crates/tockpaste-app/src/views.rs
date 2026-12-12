@@ -3741,7 +3741,17 @@ mod quick_tests {
 
     #[test]
     fn only_the_grip_drags_and_nearby_records_slide_into_place() {
+        check_grip_drag(0.15);
+    }
+
+    #[test]
+    fn dragging_with_motion_disabled_moves_nearby_records_immediately() {
+        check_grip_drag(0.0);
+    }
+
+    fn check_grip_drag(animation_time: f32) {
         let ctx = test_context();
+        ctx.all_styles_mut(|style| style.animation_time = animation_time);
         let records = [
             sample_record("First"),
             sample_record("Second"),
@@ -3812,7 +3822,12 @@ mod quick_tests {
         render(vec![Event::PointerMoved(grip), button(grip, true)]);
         render(vec![Event::PointerMoved(end)]);
         let (_, _, sliding_y) = render(Vec::new());
-        assert!(sliding_y < initial_y && sliding_y > initial_y - ROW_HEIGHT - ROW_GAP);
+        let target_y = initial_y - ROW_HEIGHT - ROW_GAP;
+        if animation_time == 0.0 {
+            assert_eq!(sliding_y, target_y);
+        } else {
+            assert!(sliding_y < initial_y && sliding_y > target_y);
+        }
         let (_, result, _) = render(vec![button(end, false)]);
         assert!(matches!(
             result,

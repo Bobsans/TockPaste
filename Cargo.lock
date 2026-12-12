@@ -3800,7 +3800,7 @@ dependencies = [
 
 [[package]]
 name = "tockpaste-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -3831,7 +3831,7 @@ dependencies = [
 
 [[package]]
 name = "tockpaste-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes-gcm",
  "argon2",
