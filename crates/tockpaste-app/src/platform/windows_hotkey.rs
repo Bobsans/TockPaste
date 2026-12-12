@@ -4,7 +4,6 @@ use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -31,32 +30,24 @@ pub(super) struct Shortcut {
 
 impl Shortcut {
     pub fn parse(binding: &str) -> Result<Self, Message> {
-        let binding: HotKey = binding
-            .parse()
-            .map_err(|_| Message::new("shortcut_parse_error"))?;
-        let key = match binding.key {
-            Code::NumpadEnter => Some(VK_RETURN),
-            Code::NumpadEqual => Some(VK_E),
-            Code::MediaPlay => Some(VK_PLAY),
-            Code::MediaPause => Some(VK_PAUSE),
-            code => (VK_BACK..=VK_OEM_7).find(|&key| {
-                key_name(key)
-                    .and_then(|name| name.parse::<HotKey>().ok())
-                    .is_some_and(|binding| binding.key == code)
-            }),
-        }
-        .ok_or(Message::new("shortcut_register_error"))?;
+        let parse_error = Message::new("shortcut_parse_error");
         let mut modifiers = 0;
-        for (binding_modifier, native_modifier) in [
-            (Modifiers::ALT, MOD_ALT),
-            (Modifiers::CONTROL, MOD_CONTROL),
-            (Modifiers::SHIFT, MOD_SHIFT),
-            (Modifiers::SUPER | Modifiers::META, MOD_WIN),
-        ] {
-            if binding.mods.intersects(binding_modifier) {
-                modifiers |= native_modifier;
+        let key = if let Some((prefix, key)) = binding.rsplit_once('+') {
+            for modifier in prefix.split('+') {
+                modifiers |= match modifier.trim().to_uppercase().as_str() {
+                    "OPTION" | "ALT" => MOD_ALT,
+                    "CONTROL" | "CTRL" | "COMMANDORCONTROL" | "COMMANDORCTRL" | "CMDORCTRL"
+                    | "CMDORCONTROL" => MOD_CONTROL,
+                    "COMMAND" | "CMD" | "SUPER" => MOD_WIN,
+                    "SHIFT" => MOD_SHIFT,
+                    _ => return Err(parse_error),
+                };
             }
-        }
+            key.trim()
+        } else {
+            binding
+        };
+        let key = parse_key(key).ok_or(parse_error)?;
         Ok(Self { modifiers, key })
     }
 
@@ -417,6 +408,56 @@ fn binding_text(held: &[u16], key: u16) -> Option<String> {
     Some(text)
 }
 
+fn parse_key(name: &str) -> Option<VIRTUAL_KEY> {
+    let name = name.to_uppercase();
+    // Keep aliases accepted in preferences by the previous parser.
+    let key = match name.as_str() {
+        "ESCAPE" => VK_ESCAPE,
+        "PAUSEBREAK" => VK_PAUSE,
+        "ARROWUP" => VK_UP,
+        "ARROWDOWN" => VK_DOWN,
+        "ARROWLEFT" => VK_LEFT,
+        "ARROWRIGHT" => VK_RIGHT,
+        "BACKQUOTE" => VK_OEM_3,
+        "BACKSLASH" => VK_OEM_5,
+        "BRACKETLEFT" => VK_OEM_4,
+        "BRACKETRIGHT" => VK_OEM_6,
+        "COMMA" => VK_OEM_COMMA,
+        "EQUAL" => VK_OEM_PLUS,
+        "MINUS" => VK_OEM_MINUS,
+        "PERIOD" => VK_OEM_PERIOD,
+        "QUOTE" => VK_OEM_7,
+        "SEMICOLON" => VK_OEM_1,
+        "SLASH" => VK_OEM_2,
+        "NUMADD" | "NUMPADPLUS" | "NUMPLUS" => VK_ADD,
+        "NUMDECIMAL" => VK_DECIMAL,
+        "NUMDIVIDE" => VK_DIVIDE,
+        "NUMPADENTER" | "NUMENTER" => VK_RETURN,
+        "NUMPADEQUAL" | "NUMEQUAL" => VK_E,
+        "NUMMULTIPLY" => VK_MULTIPLY,
+        "NUMSUBTRACT" => VK_SUBTRACT,
+        "AUDIOVOLUMEDOWN" => VK_VOLUME_DOWN,
+        "AUDIOVOLUMEUP" => VK_VOLUME_UP,
+        "AUDIOVOLUMEMUTE" => VK_VOLUME_MUTE,
+        "MEDIAPLAY" => VK_PLAY,
+        "MEDIAPAUSE" => VK_PAUSE,
+        "MEDIATRACKPREV" => VK_MEDIA_PREV_TRACK,
+        _ => {
+            return match name.as_bytes() {
+                [b'K', b'E', b'Y', letter @ b'A'..=b'Z'] => Some(u16::from(*letter)),
+                [b'D', b'I', b'G', b'I', b'T', digit @ b'0'..=b'9'] => Some(u16::from(*digit)),
+                [b'N', b'U', b'M', digit @ b'0'..=b'9'] => {
+                    Some(VK_NUMPAD0 + u16::from(*digit - b'0'))
+                }
+                _ => (VK_BACK..=VK_OEM_7).find(|&key| {
+                    key_name(key).is_some_and(|canonical| canonical.eq_ignore_ascii_case(&name))
+                }),
+            };
+        }
+    };
+    Some(key)
+}
+
 fn key_name(key: u16) -> Option<String> {
     Some(
         match key {
@@ -497,20 +538,31 @@ mod tests {
     }
 
     #[test]
-    fn supports_key_names_the_registration_parser_accepts() {
-        for key in [
-            VK_A,
-            VK_Z,
-            VK_2,
-            VK_NUMPAD7,
-            VK_F24,
-            VK_OEM_PLUS,
-            VK_OEM_5,
-            VK_VOLUME_UP,
-            VK_LEFT,
-        ] {
-            let binding = binding_text(&[VK_RMENU], key).unwrap();
+    fn round_trips_recorded_key_names() {
+        for (key, binding) in (VK_BACK..=VK_OEM_7)
+            .filter_map(|key| binding_text(&[VK_RMENU], key).map(|binding| (key, binding)))
+        {
             assert_eq!(Shortcut::parse(&binding).unwrap().key, key, "{binding}");
+        }
+    }
+
+    #[test]
+    fn parses_legacy_shortcut_aliases() {
+        for (binding, modifiers, key) in [
+            (" CmdOrCtrl + Option + KeyO ", MOD_CONTROL | MOD_ALT, VK_O),
+            ("Command+ArrowLeft", MOD_WIN, VK_LEFT),
+            ("ctrl+Digit5", MOD_CONTROL, VK_5),
+            ("shift+num7", MOD_SHIFT, VK_NUMPAD7),
+            ("Shift+NumPadPlus", MOD_SHIFT, VK_ADD),
+            ("Ctrl+NumpadEqual", MOD_CONTROL, VK_E),
+            ("AudioVolumeUp", 0, VK_VOLUME_UP),
+            ("MediaPause", 0, VK_PAUSE),
+        ] {
+            let shortcut = Shortcut::parse(binding).unwrap();
+            assert_eq!((shortcut.modifiers, shortcut.key), (modifiers, key));
+        }
+        for binding in ["Ctrl+", "Ctrl++O", "Ctrl+Alt", "Ctrl+O+Shift", "A+B"] {
+            assert!(Shortcut::parse(binding).is_err(), "{binding}");
         }
     }
 

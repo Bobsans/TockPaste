@@ -21,6 +21,33 @@ jobs:
       - name: Run workspace tests
         run: cargo test --locked --workspace
 
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - name: macOS ARM64
+            runner: macos-15
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev linux-libc-dev
+
+      - name: Build release executable
+        run: cargo build --locked --release -p tockpaste-app --bin tockpaste --target ${{ matrix.target }}
+
   release:
     name: Publish Windows x64 release
     needs: test

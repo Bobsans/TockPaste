@@ -2,7 +2,6 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-use directories::BaseDirs;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -72,8 +71,35 @@ impl Default for Preferences {
     }
 }
 
+#[cfg(not(windows))]
 pub fn data_directory() -> Option<PathBuf> {
-    BaseDirs::new().map(|dirs| dirs.data_local_dir().join("TockPaste"))
+    directories::BaseDirs::new().map(|dirs| dirs.data_local_dir().join("TockPaste"))
+}
+
+#[cfg(windows)]
+pub fn data_directory() -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::ptr::null_mut;
+    use std::slice;
+
+    use windows_sys::Win32::Globalization::lstrlenW;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+
+    let mut path = null_mut();
+    // The shell allocates the path with the COM allocator, including on failure.
+    unsafe {
+        let result = SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, null_mut(), &mut path);
+        let directory = if result >= 0 && !path.is_null() {
+            let path = slice::from_raw_parts(path, lstrlenW(path) as usize);
+            Some(PathBuf::from(OsString::from_wide(path)).join("TockPaste"))
+        } else {
+            None
+        };
+        CoTaskMemFree(path.cast());
+        directory
+    }
 }
 
 impl Preferences {
