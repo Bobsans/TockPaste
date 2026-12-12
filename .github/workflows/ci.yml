@@ -10,30 +10,25 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test Windows x64
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run workspace tests
-        run: cargo test --locked --workspace
-
-  build:
-    name: Build ${{ matrix.name }}
+  ci:
+    name: Test and build ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          - name: Windows x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            archive: windows-x64.zip
           - name: Linux x64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            archive: linux-x64.tar.gz
           - name: macOS ARM64
             runner: macos-15
             target: aarch64-apple-darwin
+            archive: macos-arm64.zip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,12 +40,65 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev linux-libc-dev
 
+      - name: Run workspace tests
+        run: cargo test --locked --workspace --target ${{ matrix.target }}
+
       - name: Build release executable
         run: cargo build --locked --release -p tockpaste-app --bin tockpaste --target ${{ matrix.target }}
 
+      - name: Package release executable
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+        id: package
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE_SUFFIX: ${{ matrix.archive }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = "target/$env:TARGET/release"
+          $archive = Join-Path $env:RUNNER_TEMP "tockpaste-$env:GITHUB_REF_NAME-$env:ARCHIVE_SUFFIX"
+
+          switch ($env:RUNNER_OS) {
+            'Windows' {
+              Compress-Archive -LiteralPath "$bin/tockpaste.exe", 'LICENSE' -DestinationPath $archive
+            }
+            'Linux' {
+              tar -czf $archive -C $bin tockpaste -C $env:GITHUB_WORKSPACE LICENSE
+            }
+            'macOS' {
+              $bundle = Join-Path $env:RUNNER_TEMP 'TockPaste.app'
+              $contents = Join-Path $bundle 'Contents'
+              $plist = Join-Path $contents 'Info.plist'
+              New-Item -ItemType Directory -Force -Path "$contents/MacOS", "$contents/Resources" | Out-Null
+              install -m 755 "$bin/tockpaste" "$contents/MacOS/tockpaste"
+              Copy-Item -LiteralPath 'crates/tockpaste-app/Info.plist' -Destination $plist
+              Copy-Item -LiteralPath 'LICENSE' -Destination "$contents/Resources/LICENSE"
+              $version = $env:GITHUB_REF_NAME.Substring(1) -split '[-+]', 2 | Select-Object -First 1
+              plutil -insert CFBundleShortVersionString -string $version $plist
+              plutil -insert CFBundleVersion -string $version $plist
+              plutil -lint $plist
+              codesign --force --sign - $bundle
+              codesign --verify --strict $bundle
+              ditto -c -k --keepParent $bundle $archive
+            }
+            default { throw "Unsupported runner OS: $env:RUNNER_OS" }
+          }
+
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+
+      - name: Upload release archive
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
   release:
-    name: Publish Windows x64 release
-    needs: test
+    name: Publish GitHub release
+    needs: ci
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
     runs-on: windows-2025
     concurrency: release-${{ github.ref }}
@@ -87,25 +135,28 @@ jobs:
           $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8
 
-      - name: Build Windows executable
-        run: cargo build --locked --release -p tockpaste-app --bin tockpaste --target x86_64-pc-windows-msvc
-
-      - name: Package executable
-        id: package
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP "tockpaste-$env:GITHUB_REF_NAME-windows-x64.zip"
-          Compress-Archive -LiteralPath 'target/x86_64-pc-windows-msvc/release/tockpaste.exe' -DestinationPath $archive
-          "archive=$archive" >> $env:GITHUB_OUTPUT
+      - name: Download release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           $title = "TockPaste $tag"
           $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $assets = foreach ($suffix in 'windows-x64.zip', 'linux-x64.tar.gz', 'macos-arm64.zip') {
+            $archive = Join-Path $env:RUNNER_TEMP "release-assets/tockpaste-$tag-$suffix"
+            if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+              throw "Missing release archive: $archive"
+            }
+            $archive
+          }
           $flags = @('--verify-tag', '--notes-file', $notesPath, '--title', $title)
           if (($tag -split '\+', 2)[0].Contains('-')) { $flags += '--prerelease' }
-          gh release create $tag $env:ARCHIVE @flags
+          gh release create $tag @assets @flags

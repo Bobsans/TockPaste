@@ -27,7 +27,7 @@ pub enum Command {
 }
 
 #[cfg(not(windows))]
-const WINDOWS_ONLY: Message = Message::new("shortcut_windows_only");
+static WINDOWS_ONLY: Message = Message::new("shortcut_windows_only");
 
 #[cfg(not(windows))]
 pub struct Platform {
@@ -92,6 +92,7 @@ impl Platform {
     pub fn main_is_focused(&self, ctx: &eframe::egui::Context) -> bool {
         ctx.input(|input| {
             input
+                .raw
                 .viewports
                 .get(&eframe::egui::ViewportId::ROOT)
                 .and_then(|viewport| viewport.focused)

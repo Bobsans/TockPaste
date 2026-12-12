@@ -2,10 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleExecutable</key>
+    <string>tockpaste</string>
     <key>CFBundleIdentifier</key>
     <string>app.tockpaste.desktop</string>
     <key>CFBundleName</key>
     <string>TockPaste</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
     <key>NSCameraUsageDescription</key>
     <string>TockPaste uses the camera to scan QR codes for OTP imports.</string>
 </dict>
