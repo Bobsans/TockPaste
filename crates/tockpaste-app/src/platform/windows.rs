@@ -1,13 +1,13 @@
+use std::cell::Cell;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{copy_nonoverlapping, null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::{
     Win32::{
@@ -32,7 +32,7 @@ use windows_sys::{
             AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
             GWLP_USERDATA, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
             IsIconic, IsWindowVisible, KillTimer, PostMessageW, RegisterClassW, SetTimer,
-            SetWindowLongPtrW, WM_APP, WM_PAINT, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
+            SetWindowLongPtrW, WM_APP, WM_HOTKEY, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
         },
     },
     core::PCWSTR,
@@ -43,13 +43,13 @@ use zeroize::Zeroizing;
 use crate::locale::{Locale, Message};
 
 use super::Command;
-use super::windows_hotkey::Capture;
+use super::windows_event_loop::repaint_hidden_window;
+use super::windows_hotkey::{Capture, Shortcut};
 use super::windows_tray::TrayIcon;
 
 const CF_UNICODETEXT: u32 = 13;
 const WTS_SESSION_LOCK: WPARAM = 7;
 const CLIPBOARD_TIMER: usize = 1;
-const REPAINT_TIMER: usize = 2;
 const EVENT_WINDOW_CLASS: PCWSTR = w!("TockPasteEvents");
 const OPEN_EXISTING: u32 = WM_APP + 2;
 static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
@@ -99,14 +99,12 @@ impl Drop for SingleInstance {
 }
 
 pub struct Platform {
-    manager: Option<GlobalHotKeyManager>,
-    hotkey_events: mpsc::Receiver<u32>,
-    hotkey: Option<HotKey>,
-    suspended_hotkey: Option<HotKey>,
+    hotkey: Option<Shortcut>,
+    suspended_hotkey: Option<Shortcut>,
     hotkey_error: Option<Message>,
     capture: Option<Capture>,
     tray: Option<TrayIcon>,
-    clipboard_window: Option<EventWindow>,
+    event_window: Option<EventWindow>,
     copied: Option<(u32, Instant)>,
     wake: Arc<Wake>,
 }
@@ -117,26 +115,16 @@ impl Platform {
             ctx: ctx.clone(),
             main_window: AtomicIsize::new(0),
             open_requested: AtomicBool::new(false),
+            clipboard_timer_elapsed: AtomicBool::new(false),
+            hotkey_pressed: AtomicU32::new(0),
         });
-        let (send_hotkey, hotkey_events) = mpsc::channel();
-        let wake_on_hotkey = Arc::downgrade(&wake);
-        GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            if event.state == HotKeyState::Pressed
-                && let Some(wake) = wake_on_hotkey.upgrade()
-                && send_hotkey.send(event.id).is_ok()
-            {
-                wake.request();
-            }
-        }));
         let mut platform = Self {
-            manager: GlobalHotKeyManager::new().ok(),
-            hotkey_events,
             hotkey: None,
             suspended_hotkey: None,
             hotkey_error: None,
             capture: None,
             tray: TrayIcon::new(wake.clone(), locale),
-            clipboard_window: EventWindow::new(wake.clone()),
+            event_window: EventWindow::new(wake.clone()),
             copied: None,
             wake,
         };
@@ -147,11 +135,19 @@ impl Platform {
     }
 
     pub fn poll(&mut self) -> Vec<Command> {
-        if self
-            .copied
-            .is_some_and(|(_, expiry)| Instant::now() >= expiry)
-        {
-            self.clear_copy();
+        let timer_elapsed = self
+            .wake
+            .clipboard_timer_elapsed
+            .swap(false, Ordering::Relaxed);
+        if let Some((_, expiry)) = self.copied {
+            let remaining = expiry.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.clear_copy();
+            } else if let Some(window) = &self.event_window
+                && (timer_elapsed || !window.clipboard_timer_armed.get())
+            {
+                window.start_clipboard_timer(remaining);
+            }
         }
         let mut commands = Vec::new();
         if SESSION_LOCKED.swap(false, Ordering::Relaxed) {
@@ -160,10 +156,9 @@ impl Platform {
         if self.wake.open_requested.swap(false, Ordering::Relaxed) {
             commands.push(Command::Open);
         }
-        for id in self.hotkey_events.try_iter() {
-            if self.capture.is_none() && self.hotkey.is_some_and(|key| key.id() == id) {
-                commands.push(Command::Quick);
-            }
+        let pressed = self.wake.hotkey_pressed.swap(0, Ordering::Relaxed);
+        if self.capture.is_none() && self.hotkey.is_some_and(|key| key.id() == pressed) {
+            commands.push(Command::Quick);
         }
         if let Some(tray) = &self.tray {
             commands.extend(tray.take_commands());
@@ -194,29 +189,22 @@ impl Platform {
         self.wake.request();
     }
 
-    pub fn repaint_main_after(&self, delay: Duration) {
-        if let Some(window) = &self.clipboard_window {
-            // Delayed egui repaints may not reach the hidden main viewport.
-            unsafe { SetTimer(window.handle, REPAINT_TIMER, delay.as_millis() as u32, None) };
-        }
-    }
-
     pub fn hotkey_error(&self) -> Option<&Message> {
         self.hotkey_error.as_ref()
     }
 
     pub fn start_hotkey_capture(&mut self) -> Result<(), Message> {
         self.cancel_hotkey_capture();
-        let manager = self
-            .manager
+        let events = self
+            .event_window
             .as_ref()
             .ok_or(Message::new("shortcut_unavailable"))?;
         let window = self.wake.main_window.load(Ordering::Relaxed) as HWND;
         let capture = Capture::start(window)?;
         if let Some(binding) = self.hotkey {
-            manager
-                .unregister(binding)
-                .map_err(|_| Message::new("shortcut_suspend_error"))?;
+            if !binding.unregister(events.handle) {
+                return Err(Message::new("shortcut_suspend_error"));
+            }
             self.suspended_hotkey = self.hotkey.take();
         }
         self.capture = Some(capture);
@@ -237,9 +225,9 @@ impl Platform {
         self.capture = None;
         if let Some(binding) = self.suspended_hotkey.take() {
             if self
-                .manager
+                .event_window
                 .as_ref()
-                .is_some_and(|manager| manager.register(binding).is_ok())
+                .is_some_and(|events| binding.register(events.handle))
             {
                 self.hotkey = Some(binding);
                 self.hotkey_error = None;
@@ -262,23 +250,21 @@ impl Platform {
     }
 
     pub fn set_hotkey(&mut self, binding: &str) -> Result<(), Message> {
-        let next: HotKey = binding
-            .parse()
-            .map_err(|_| Message::new("shortcut_parse_error"))?;
-        let manager = self
-            .manager
+        let next = Shortcut::parse(binding)?;
+        let events = self
+            .event_window
             .as_ref()
             .ok_or(Message::new("shortcut_unavailable"))?;
         if self.hotkey == Some(next) {
             return Ok(());
         }
-        manager
-            .register(next)
-            .map_err(|_| Message::new("shortcut_register_error"))?;
+        if !next.register(events.handle) {
+            return Err(Message::new("shortcut_register_error"));
+        }
         if let Some(previous) = self.hotkey
-            && manager.unregister(previous).is_err()
+            && !previous.unregister(events.handle)
         {
-            let _ = manager.unregister(next);
+            next.unregister(events.handle);
             return Err(Message::new("shortcut_replace_error"));
         }
         self.hotkey = Some(next);
@@ -288,7 +274,7 @@ impl Platform {
 
     pub fn copy(&mut self, code: &str, valid_for: u64) -> Result<Message, Message> {
         let owner = self
-            .clipboard_window
+            .event_window
             .as_ref()
             .ok_or(Message::new("clipboard_unavailable"))?;
         let text = Zeroizing::new(code.encode_utf16().chain([0]).collect::<Vec<_>>());
@@ -326,7 +312,7 @@ impl Platform {
         let Some((sequence, _)) = self.copied.take() else {
             return;
         };
-        let Some(window) = &self.clipboard_window else {
+        let Some(window) = &self.event_window else {
             return;
         };
         let Ok(_clipboard) = ClipboardGuard::open(window.handle) else {
@@ -347,21 +333,26 @@ pub(super) struct Wake {
     ctx: egui::Context,
     main_window: AtomicIsize,
     open_requested: AtomicBool,
+    clipboard_timer_elapsed: AtomicBool,
+    hotkey_pressed: AtomicU32,
 }
 
 impl Wake {
     pub(super) fn request(&self) {
         let window = self.main_window.load(Ordering::Relaxed) as HWND;
-        // A hidden viewport may not receive a normal winit redraw request.
         if !window.is_null() && unsafe { IsWindowVisible(window) == 0 || IsIconic(window) != 0 } {
-            unsafe { PostMessageW(window, WM_PAINT, 0, 0) };
+            repaint_hidden_window(window);
+        } else {
+            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
-        self.ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 }
 
 impl Drop for Platform {
     fn drop(&mut self) {
+        if let (Some(shortcut), Some(window)) = (self.hotkey, &self.event_window) {
+            shortcut.unregister(window.handle);
+        }
         self.clear_copy();
     }
 }
@@ -369,6 +360,7 @@ impl Drop for Platform {
 struct EventWindow {
     handle: HWND,
     wake: Arc<Wake>,
+    clipboard_timer_armed: Cell<bool>,
 }
 
 impl EventWindow {
@@ -405,6 +397,7 @@ impl EventWindow {
             let owner = Self {
                 handle: window,
                 wake,
+                clipboard_timer_armed: Cell::new(false),
             };
             SetWindowLongPtrW(window, GWLP_USERDATA, Arc::as_ptr(&owner.wake) as isize);
             WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
@@ -413,10 +406,31 @@ impl EventWindow {
     }
 
     fn start_clipboard_timer(&self, delay: Duration) {
-        unsafe { SetTimer(self.handle, CLIPBOARD_TIMER, delay.as_millis() as u32, None) };
+        let delay_ms = delay.as_millis() as u32 + 1;
+        if unsafe { SetTimer(self.handle, CLIPBOARD_TIMER, delay_ms, None) } != 0 {
+            self.clipboard_timer_armed.set(true);
+            return;
+        }
+        let wake = self.wake.clone();
+        let armed = std::thread::Builder::new()
+            .name("clipboard-expiry".into())
+            .spawn(move || {
+                std::thread::sleep(delay);
+                wake.clipboard_timer_elapsed.store(true, Ordering::Relaxed);
+                wake.request();
+            })
+            .is_ok();
+        self.clipboard_timer_armed.set(armed);
+        if !armed {
+            self.wake.ctx.request_repaint_after_for(
+                delay.max(Duration::from_millis(32)),
+                egui::ViewportId::ROOT,
+            );
+        }
     }
 
     fn stop_clipboard_timer(&self) {
+        self.clipboard_timer_armed.set(false);
         unsafe { KillTimer(self.handle, CLIPBOARD_TIMER) };
     }
 }
@@ -431,22 +445,22 @@ unsafe extern "system" fn window_proc(
     if locked {
         SESSION_LOCKED.store(true, Ordering::Relaxed);
     }
-    let repaint_due = message == WM_TIMER && parameter == REPAINT_TIMER;
-    if repaint_due {
-        unsafe { KillTimer(window, REPAINT_TIMER) };
-    }
     let open_requested = message == OPEN_EXISTING;
-    if open_requested
-        || locked
-        || repaint_due
-        || (message == WM_TIMER && parameter == CLIPBOARD_TIMER)
-    {
+    let clipboard_timer_elapsed = message == WM_TIMER && parameter == CLIPBOARD_TIMER;
+    if open_requested || locked || clipboard_timer_elapsed || message == WM_HOTKEY {
         // The EventWindow keeps this pointer alive until messages are disconnected.
         if let Some(wake) =
             unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Wake).as_ref() }
         {
             if open_requested {
                 wake.open_requested.store(true, Ordering::Relaxed);
+            }
+            if clipboard_timer_elapsed {
+                wake.clipboard_timer_elapsed.store(true, Ordering::Relaxed);
+            }
+            if message == WM_HOTKEY {
+                wake.hotkey_pressed
+                    .store(parameter as u32, Ordering::Relaxed);
             }
             wake.request();
         }

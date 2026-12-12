@@ -4,12 +4,18 @@ use crate::locale::{Locale, Message};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+mod windows_event_loop;
+#[cfg(windows)]
 mod windows_hotkey;
 #[cfg(windows)]
 mod windows_tray;
 
+#[cfg(not(windows))]
+pub use eframe::run_native;
 #[cfg(windows)]
 pub use windows::{Platform, SingleInstance};
+#[cfg(windows)]
+pub use windows_event_loop::run_native;
 
 #[derive(Clone, Copy)]
 pub enum Command {

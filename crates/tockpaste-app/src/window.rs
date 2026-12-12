@@ -4,6 +4,11 @@ use eframe::egui::{
     ViewportId, WidgetInfo, WidgetType, pos2, vec2,
 };
 
+#[cfg(windows)]
+mod copy_toast;
+#[cfg(windows)]
+pub use copy_toast::DesktopCopyToast;
+
 const HEADER_HEIGHT: f32 = 56.0;
 pub const GUTTER: i8 = 24;
 
@@ -80,8 +85,11 @@ pub fn app_mark(ui: &mut Ui, size: f32) {
                 [icon.width as usize, icon.height as usize],
                 &icon.rgba,
             );
-            let texture =
-                ctx.load_texture("tockpaste-app-mark", image, egui::TextureOptions::LINEAR);
+            let texture = ctx.load_texture(
+                "tockpaste-app-mark",
+                image,
+                egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)),
+            );
             ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
             texture
         });
@@ -176,9 +184,11 @@ pub fn title_bar(
         .show(ctx, |ui| {
             let mut closed = false;
             ui.horizontal_centered(|ui| {
+                let drag_left = ui.next_widget_position().x;
                 app_mark(ui, 28.0);
-                ui.label(RichText::new(brand).size(15.0).strong());
-                let drag_left = ui.min_rect().right();
+                ui.add(
+                    egui::Label::new(RichText::new(brand).size(15.0).strong()).selectable(false),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if control(ui, locale, Control::Close, can_close) {
                         closed = true;
@@ -266,6 +276,59 @@ fn edge(value: f32, min: f32, max: f32) -> i8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_bar_drags_from_the_icon_and_name_but_not_action_buttons() {
+        for (start_x, should_drag) in [
+            (Some(f32::from(GUTTER) + 14.0), true),
+            (Some(f32::from(GUTTER) + 52.0), true),
+            (None, false),
+        ] {
+            let ctx = egui::Context::default();
+            crate::views::configure_style(&ctx);
+            let action_center = std::cell::Cell::new(egui::Pos2::ZERO);
+            let render = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(720.0, 490.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        title_bar(
+                            ctx,
+                            Locale::from_code("en"),
+                            "TockPaste",
+                            true,
+                            true,
+                            |ui| {
+                                action_center.set(ui.button("Action").rect.center());
+                            },
+                        );
+                    },
+                )
+            };
+            let _ = render(Vec::new());
+            let start =
+                start_x.map_or_else(|| action_center.get(), |x| pos2(x, HEADER_HEIGHT / 2.0));
+            let _ = render(vec![egui::Event::PointerMoved(start)]);
+            let _ = render(vec![egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            let output = render(vec![egui::Event::PointerMoved(start + vec2(10.0, 0.0))]);
+            let dragged = output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|command| matches!(command, ViewportCommand::StartDrag));
+            assert_eq!(dragged, should_drag, "pointer at {start:?}");
+        }
+    }
 
     #[test]
     fn child_waits_for_first_paint_and_keeps_its_position_when_content_resizes() {
@@ -360,25 +423,12 @@ impl NativeFrame {
         }
     }
 
-    pub fn show_toast(&mut self, ctx: &egui::Context, title: &str) {
-        if self.shown {
-            return;
-        }
-        #[cfg(windows)]
-        {
-            let ready = native::find_child(title)
-                .is_some_and(|handle| native::show_toast(handle, self.cursor_monitor));
-            if !ready {
-                ctx.request_repaint_of(ViewportId::ROOT);
-                return;
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = title;
+    #[cfg(not(windows))]
+    pub fn show_toast(&mut self, ctx: &egui::Context) {
+        if !self.shown {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            self.shown = true;
         }
-        self.shown = true;
     }
 }
 
@@ -403,10 +453,9 @@ mod native {
             Controls::MARGINS,
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
-                EnumThreadWindows, GWL_EXSTYLE, GWLP_HWNDPARENT, GetCursorPos, GetWindowLongPtrW,
-                GetWindowRect, GetWindowTextW, PostMessageW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_PAINT,
-                WS_EX_NOACTIVATE,
+                EnumThreadWindows, GWLP_HWNDPARENT, GetCursorPos, GetWindowRect, GetWindowTextW,
+                PostMessageW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+                WM_PAINT,
             },
         },
     };
@@ -500,50 +549,24 @@ mod native {
                     MonitorFromWindow(owner.unwrap_or(handle) as HWND, MONITOR_DEFAULTTONEAREST);
                 if let Some(monitor) = frame.cursor_monitor {
                     let dpi_before = GetDpiForWindow(hwnd);
-                    if !place_in_work_area(hwnd, monitor, Placement::Center) {
-                        place_in_work_area(hwnd, fallback, Placement::Center);
+                    if !center_in_work_area(hwnd, monitor) {
+                        center_in_work_area(hwnd, fallback);
                     } else if GetDpiForWindow(hwnd) != dpi_before {
                         // winit resizes the window on a DPI change. Center the new size and
                         // paint it at the new scale before revealing the viewport.
-                        place_in_work_area(hwnd, monitor, Placement::Center);
+                        center_in_work_area(hwnd, monitor);
                         PostMessageW(hwnd, WM_PAINT, 0, 0);
                         return false;
                     }
                 } else {
-                    place_in_work_area(hwnd, fallback, Placement::Center);
+                    center_in_work_area(hwnd, fallback);
                 }
             }
         }
         true
     }
 
-    pub fn show_toast(handle: isize, monitor: Option<HMONITOR>) -> bool {
-        let hwnd = handle as HWND;
-        unsafe {
-            let dpi = GetDpiForWindow(hwnd);
-            let placed =
-                monitor.is_some_and(|monitor| place_in_work_area(hwnd, monitor, Placement::Bottom));
-            if !placed {
-                let fallback = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                place_in_work_area(hwnd, fallback, Placement::Bottom);
-            }
-            if GetDpiForWindow(hwnd) != dpi {
-                return false;
-            }
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
-            // Going through winit's visibility command resets the extended window style.
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            true
-        }
-    }
-
-    enum Placement {
-        Center,
-        Bottom,
-    }
-
-    unsafe fn place_in_work_area(hwnd: HWND, monitor: HMONITOR, placement: Placement) -> bool {
+    unsafe fn center_in_work_area(hwnd: HWND, monitor: HMONITOR) -> bool {
         let mut monitor_info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -559,19 +582,12 @@ mod native {
         let area_height = area.bottom - area.top;
         let width = (rect.right - rect.left).min(area_width);
         let height = (rect.bottom - rect.top).min(area_height);
-        let top = match placement {
-            Placement::Center => area.top + (area_height - height) / 2,
-            Placement::Bottom => {
-                let inset = 32 * unsafe { GetDpiForWindow(hwnd) } as i32 / 96;
-                (area.bottom - inset - height).max(area.top)
-            }
-        };
         (unsafe {
             SetWindowPos(
                 hwnd,
                 null_mut(),
                 area.left + (area_width - width) / 2,
-                top,
+                area.top + (area_height - height) / 2,
                 width,
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,

@@ -48,6 +48,18 @@ jobs:
             throw "Tag '$env:GITHUB_REF_NAME' must match the Cargo version (v$version)"
           }
 
+      - name: Extract release notes
+        run: |
+          $versionPattern = [regex]::Escape($env:GITHUB_REF_NAME.Substring(1))
+          $changelog = Get-Content -Raw -Encoding utf8 -LiteralPath 'CHANGELOG.md'
+          $section = [regex]::Match($changelog, "(?ms)^## \[$versionPattern\][^\r\n]*\r?\n(?<body>.*?)(?=^## |\z)")
+          $notes = $section.Groups['body'].Value.Trim()
+          if (-not $notes) {
+            throw "CHANGELOG.md has no release notes for $env:GITHUB_REF_NAME"
+          }
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8
+
       - name: Build Windows executable
         run: cargo build --locked --release -p tockpaste-app --bin tockpaste --target x86_64-pc-windows-msvc
 
@@ -66,6 +78,7 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $title = "TockPaste $tag"
-          $flags = @('--verify-tag', '--generate-notes', '--title', $title)
+          $notesPath = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $flags = @('--verify-tag', '--notes-file', $notesPath, '--title', $title)
           if (($tag -split '\+', 2)[0].Contains('-')) { $flags += '--prerelease' }
           gh release create $tag $env:ARCHIVE @flags

@@ -14,6 +14,9 @@ use crate::preferences::{Preferences, data_directory};
 use crate::qr_import::QrImport;
 #[cfg(windows)]
 use crate::system_unlock::{self, Binding, Ceremony, Enrollment};
+use crate::views::RecordFilter;
+#[cfg(windows)]
+use crate::window::DesktopCopyToast as CopyToast;
 use crate::window::{self, NativeFrame};
 
 const COPY_TOAST_DURATION: Duration = Duration::from_millis(1800);
@@ -123,6 +126,7 @@ pub enum Dialog {
 pub struct Quick {
     pub query: String,
     pub selected: usize,
+    pub record_filter: RecordFilter,
     pub password: PasswordEntry,
     pub session: Option<Vault>,
     pub error: Option<Message>,
@@ -153,6 +157,7 @@ impl Default for Quick {
         Self {
             query: String::new(),
             selected: 0,
+            record_filter: RecordFilter::default(),
             password: PasswordEntry::default(),
             session: None,
             error: None,
@@ -260,6 +265,7 @@ impl From<Vault> for JobResult {
     }
 }
 
+#[cfg(not(windows))]
 struct CopyToast {
     frame: NativeFrame,
     expires_at: Instant,
@@ -267,11 +273,13 @@ struct CopyToast {
 
 pub struct TockPaste {
     pub preferences: Preferences,
+    locale: Locale,
     pub page: Page,
     pub path: Option<PathBuf>,
     pub vault: Option<Vault>,
     pub query: String,
     pub selected: usize,
+    pub record_filter: RecordFilter,
     pub dialog: Option<Dialog>,
     pub dialog_error: Option<Message>,
     pub focus_dialog: bool,
@@ -294,6 +302,7 @@ pub struct TockPaste {
 impl TockPaste {
     pub fn new(ctx: &egui::Context) -> Self {
         let preferences = Preferences::load();
+        let locale = Locale::from_code(&preferences.language);
         let path = preferences.last_file.clone().or_else(|| {
             data_directory()
                 .map(|directory| directory.join("vault.tockpaste"))
@@ -301,21 +310,19 @@ impl TockPaste {
         });
         preferences.appearance.apply(ctx);
         crate::views::configure_style(ctx);
-        let platform = Platform::new(
-            ctx,
-            &preferences.hotkey,
-            Locale::from_code(&preferences.language),
-        );
+        let platform = Platform::new(ctx, &preferences.hotkey, locale);
         let dialog = path
             .as_ref()
             .map(|_| Dialog::Unlock(PasswordEntry::default()));
         Self {
             preferences,
+            locale,
             page: Page::Entries,
             path,
             vault: None,
             query: String::new(),
             selected: 0,
+            record_filter: RecordFilter::default(),
             dialog,
             dialog_error: None,
             focus_dialog: true,
@@ -337,12 +344,13 @@ impl TockPaste {
     }
 
     pub fn locale(&self) -> Locale {
-        Locale::from_code(&self.preferences.language)
+        self.locale
     }
 
-    pub fn set_locale(&mut self, ctx: &egui::Context, locale: Locale) {
-        self.preferences.language = locale.code().into();
-        self.platform.set_tray_locale(locale);
+    pub fn set_language(&mut self, ctx: &egui::Context, code: &str) {
+        self.preferences.language = code.into();
+        self.locale = Locale::from_code(code);
+        self.platform.set_tray_locale(self.locale);
         self.save_preferences();
         ctx.request_repaint();
         for id in [
@@ -375,11 +383,19 @@ impl TockPaste {
         }
         let (sender, receiver) = mpsc::sync_channel(1);
         let repaint = ctx.clone();
-        let viewport = ctx.viewport_id();
+        let viewport = if kind == JobKind::Quick {
+            ctx.viewport_id()
+        } else {
+            egui::ViewportId::ROOT
+        };
         match std::thread::Builder::new()
             .name("vault".into())
             .spawn(move || {
-                let _ = sender.send(run().map(Into::into));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run().map(Into::into)
+                }))
+                .unwrap_or(Err(Message::new("job_interrupted")));
+                let _ = sender.send(result);
                 repaint.request_repaint_of(viewport);
             }) {
             Ok(_) => {
@@ -440,8 +456,10 @@ impl TockPaste {
             }
             Ok(JobResult { vault, .. }) if kind == JobKind::Quick => {
                 if let Some(quick) = &mut self.quick {
+                    quick.record_filter = RecordFilter::default();
                     if vault.access_mode() == AccessMode::Session {
                         self.vault = Some(vault);
+                        self.record_filter = RecordFilter::default();
                     } else {
                         quick.session = Some(vault);
                     }
@@ -451,6 +469,7 @@ impl TockPaste {
             Ok(JobResult { vault, warning }) => {
                 self.path = Some(vault.path().into());
                 self.vault = Some(vault);
+                self.invalidate_record_filters();
                 self.dialog = None;
                 self.dialog_error = None;
                 self.flash = None;
@@ -472,6 +491,9 @@ impl TockPaste {
             }
         }
         self.platform.set_tray_unlocked(self.vault.is_some());
+        if kind == JobKind::Quick && ctx.viewport_id() != egui::ViewportId::ROOT {
+            self.platform.repaint_main(ctx);
+        }
     }
 
     fn cancel_job(&mut self) {
@@ -738,6 +760,13 @@ impl TockPaste {
         }
     }
 
+    fn invalidate_record_filters(&mut self) {
+        self.record_filter = RecordFilter::default();
+        if let Some(quick) = &mut self.quick {
+            quick.record_filter = RecordFilter::default();
+        }
+    }
+
     pub fn save_record(&mut self, draft: &RecordDraft) -> Result<(), Message> {
         let record = draft.record()?;
         let vault = self.vault.as_mut().ok_or(Message::new("unlock_first"))?;
@@ -752,6 +781,7 @@ impl TockPaste {
             records.len() - 1
         };
         vault.replace_records(records)?;
+        self.invalidate_record_filters();
         self.selected = index;
         self.query.clear();
         self.flash = Some((Message::new("record_saved"), false));
@@ -778,6 +808,7 @@ impl TockPaste {
         };
         if added > 0 {
             vault.replace_records(records)?;
+            self.invalidate_record_filters();
             self.selected = first;
             self.query.clear();
         }
@@ -793,6 +824,7 @@ impl TockPaste {
         }
         records.remove(index);
         vault.replace_records(records)?;
+        self.invalidate_record_filters();
         self.selected = index.saturating_sub(1);
         self.flash = Some((Message::new("record_deleted"), false));
         Ok(())
@@ -808,6 +840,7 @@ impl TockPaste {
             let moved = records.remove(from);
             records.insert(to, moved);
             vault.replace_records(records)?;
+            self.invalidate_record_filters();
             self.close_quick();
             self.flash = None;
         }
@@ -857,7 +890,7 @@ impl TockPaste {
         self.close_quick();
         self.open_quick(ctx);
         if self.quick_vault().is_some() {
-            self.copy_from_quick(index);
+            self.copy_record(ctx, index);
         } else if let Some(quick) = &mut self.quick {
             quick.copy_target = self
                 .vault
@@ -867,13 +900,13 @@ impl TockPaste {
         }
     }
 
-    pub fn copy_requested_record(&mut self) -> bool {
+    pub fn copy_requested_record(&mut self, ctx: &egui::Context) -> bool {
         let Some(quick) = &mut self.quick else {
             return false;
         };
         match quick.take_requested_index(self.vault.as_ref()) {
             Some(Ok(index)) => {
-                self.copy_from_quick(index);
+                self.copy_record(ctx, index);
                 true
             }
             Some(Err(message)) => {
@@ -884,7 +917,7 @@ impl TockPaste {
         }
     }
 
-    pub fn copy_from_quick(&mut self, index: usize) {
+    pub fn copy_record(&mut self, ctx: &egui::Context, index: usize) {
         let result = (|| {
             let now = unix_time()?;
             let record = self
@@ -909,14 +942,26 @@ impl TockPaste {
         })();
         match result {
             Ok(Some(message)) => {
-                self.flash = Some((message, false));
                 self.close_quick();
-                self.copy_toast = Some(CopyToast {
-                    frame: NativeFrame::at_cursor(),
-                    expires_at: Instant::now() + COPY_TOAST_DURATION,
-                });
                 #[cfg(windows)]
-                self.platform.repaint_main_after(COPY_TOAST_DURATION);
+                {
+                    self.copy_toast = None;
+                    self.copy_toast = CopyToast::show(
+                        self.locale().text("code_copied"),
+                        &ctx.style().visuals,
+                        COPY_TOAST_DURATION,
+                    );
+                }
+                #[cfg(not(windows))]
+                {
+                    self.copy_toast = Some(CopyToast {
+                        frame: NativeFrame::default(),
+                        expires_at: Instant::now() + COPY_TOAST_DURATION,
+                    });
+                }
+                self.flash = (self.copy_toast.is_none() || message != Message::new("code_copied"))
+                    .then_some((message, false));
+                self.platform.repaint_main(ctx);
             }
             Ok(None) => {}
             Err(error) => {
@@ -931,6 +976,7 @@ impl TockPaste {
     pub fn lock(&mut self) {
         self.platform.cancel_hotkey_capture();
         self.vault = None;
+        self.record_filter = RecordFilter::default();
         self.platform.set_tray_unlocked(false);
         self.query.clear();
         self.dialog = None;
@@ -1017,6 +1063,7 @@ impl TockPaste {
         }
     }
 
+    #[cfg(not(windows))]
     fn render_copy_toast(&mut self, ctx: &egui::Context) {
         let locale = self.locale();
         let Some(toast) = &mut self.copy_toast else {
@@ -1055,7 +1102,9 @@ impl TockPaste {
                 }
             }
         }
-        self.finish_job(ctx);
+        if !self.quick_busy() {
+            self.finish_job(ctx);
+        }
         self.finish_hotkey_capture(ctx);
         if ctx.input(|input| input.viewport().close_requested()) {
             if self.dialog.is_some() {
@@ -1065,7 +1114,7 @@ impl TockPaste {
                 self.close_main(ctx);
             }
         }
-        if self.root_visible {
+        if self.root_visible && !ctx.input(|input| input.viewport().minimized.unwrap_or(false)) {
             self.render_main(ctx);
         }
         if self.quick.is_none() {
@@ -1077,9 +1126,6 @@ impl TockPaste {
         } else {
             self.dialog_frame = NativeFrame::default();
             window::forget_child_position(ctx, crate::views::dialog_id());
-        }
-        if cfg!(windows) || self.busy() {
-            ctx.request_repaint_after(Duration::from_millis(150));
         }
     }
 }
@@ -1135,6 +1181,7 @@ impl eframe::App for Desktop {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.0.borrow_mut().update_main(ctx, frame);
+        #[cfg(not(windows))]
         self.0.borrow_mut().render_copy_toast(ctx);
         let quick = {
             let app = self.0.borrow();

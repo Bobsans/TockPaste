@@ -2,6 +2,7 @@
   "name": "English",
   "messages": {
     "language": "Language",
+    "language_auto": "Auto",
     "version": "Version {version}",
     "about_description": "Local vault for one-time codes (TOTP)",
     "qr_missing": "Missing export QR codes: {missing}. Part numbers: {indices}{suffix}",
@@ -120,6 +121,7 @@
     "record_title": "Record title",
     "otp_digits": "{digits} digits",
     "seconds_suffix": " s",
+    "code_renews_in": "New code in {seconds} s",
     "quick_needs_vault": "Create or open a vault first",
     "open_app": "Open TockPaste",
     "quick_unlock": "Unlock your vault",

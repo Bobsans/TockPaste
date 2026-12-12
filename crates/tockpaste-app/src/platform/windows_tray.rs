@@ -8,19 +8,21 @@ use windows_sys::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
+            HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi},
             Shell::{
                 NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETFOCUS,
                 NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
                 Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-                DestroyIcon, DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos,
-                GetWindowLongPtrW, HICON, HMENU, MF_SEPARATOR, MF_STRING, PostMessageW,
-                RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem,
-                SetWindowLongPtrW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP,
-                WNDCLASSW, WS_EX_TOOLWINDOW,
+                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+                DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, HICON,
+                HMENU, IMAGE_ICON, LoadImageW, MF_SEPARATOR, MF_STRING, PostMessageW,
+                RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+                SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, TPM_BOTTOMALIGN,
+                TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP,
+                WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+                WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -34,6 +36,7 @@ use super::windows::Wake;
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const KEYBOARD_SELECT: u32 = NIN_SELECT + 1;
+const APP_ICON_RESOURCE: u16 = 1;
 const MENU_ITEMS: [(usize, &str, Option<Command>); 6] = [
     (1, "open", Some(Command::Open)),
     (3, "lock", Some(Command::Lock)),
@@ -293,27 +296,16 @@ struct Icon(HICON);
 
 impl Icon {
     fn new() -> Option<Self> {
-        let image = crate::app_icon();
-        let width = image.width as usize;
-        let mask_stride = width.div_ceil(16) * 2;
-        let mut mask = vec![0_u8; mask_stride * image.height as usize];
-        let mut bgra = Vec::with_capacity(image.rgba.len());
-        for (index, rgba) in image.rgba.as_chunks::<4>().0.iter().enumerate() {
-            bgra.extend_from_slice(&[rgba[2], rgba[1], rgba[0], rgba[3]]);
-            if rgba[3] == 0 {
-                let (x, y) = (index % width, index / width);
-                mask[y * mask_stride + x / 8] |= 0x80 >> (x % 8);
-            }
-        }
         let icon = unsafe {
-            CreateIcon(
-                null_mut(),
-                image.width as i32,
-                image.height as i32,
-                1,
-                32,
-                mask.as_ptr(),
-                bgra.as_ptr(),
+            let dpi = GetDpiForSystem();
+            LoadImageW(
+                GetModuleHandleW(null()),
+                // MAKEINTRESOURCE encodes the numeric ID from tockpaste.rc as a pointer.
+                APP_ICON_RESOURCE as usize as *const u16,
+                IMAGE_ICON,
+                GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                GetSystemMetricsForDpi(SM_CYSMICON, dpi),
+                0,
             )
         };
         (!icon.is_null()).then_some(Self(icon))

@@ -6,7 +6,7 @@ use directories::BaseDirs;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
-use crate::locale::{DEFAULT_LANGUAGE, Locale};
+use crate::locale::{AUTO_LANGUAGE, Locale};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Appearance {
@@ -63,7 +63,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            language: DEFAULT_LANGUAGE.into(),
+            language: AUTO_LANGUAGE.into(),
             appearance: Appearance::System,
             record_order: RecordOrder::Manual,
             hotkey: "Ctrl+Alt+O".into(),

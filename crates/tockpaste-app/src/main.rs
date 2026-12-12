@@ -41,7 +41,7 @@ fn main() -> eframe::Result {
         centered: !cfg!(windows),
         ..Default::default()
     };
-    eframe::run_native(
+    platform::run_native(
         "TockPaste",
         options,
         Box::new(|creation| Ok(Box::new(app::Desktop::new(&creation.egui_ctx)))),

@@ -8,7 +8,10 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use tockpaste_core::{MigrationError, RecordError, SkipReason, StorageError};
 
-pub const DEFAULT_LANGUAGE: &str = "ru";
+mod system;
+
+pub const AUTO_LANGUAGE: &str = "auto";
+const LEGACY_LANGUAGE: &str = "ru";
 const FALLBACK_LANGUAGE: &str = "en";
 const MAX_CATALOG_BYTES: u64 = 256 * 1024;
 
@@ -27,9 +30,12 @@ fn load_catalogs(directory: Option<&Path>) -> Catalogs {
             builtin(include_str!("../locales/en.json")),
         ),
         (
-            DEFAULT_LANGUAGE.into(),
+            LEGACY_LANGUAGE.into(),
             builtin(include_str!("../locales/ru.json")),
         ),
+        ("de".into(), builtin(include_str!("../locales/de.json"))),
+        ("pl".into(), builtin(include_str!("../locales/pl.json"))),
+        ("kk".into(), builtin(include_str!("../locales/kk.json"))),
     ]);
     if let Some(directory) = directory
         && let Ok(files) = fs::read_dir(directory)
@@ -41,6 +47,7 @@ fn load_catalogs(directory: Option<&Path>) -> Catalogs {
             };
             if path.extension().and_then(|ext| ext.to_str()) != Some("json")
                 || !valid_code(code)
+                || code == AUTO_LANGUAGE
                 || catalogs.contains_key(code)
                 || !entry.file_type().is_ok_and(|kind| kind.is_file())
             {
@@ -131,6 +138,33 @@ fn catalogs() -> &'static Catalogs {
     })
 }
 
+fn match_system_language<'a>(
+    catalogs: &'a Catalogs,
+    preferences: impl IntoIterator<Item = impl AsRef<str>>,
+) -> &'a str {
+    for preference in preferences {
+        let tag = preference
+            .as_ref()
+            .trim()
+            .split(['.', '@'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .replace('_', "-");
+        let mut candidate = tag.as_str();
+        loop {
+            if let Some((code, _)) = catalogs.get_key_value(candidate) {
+                return code;
+            }
+            let Some((parent, _)) = candidate.rsplit_once('-') else {
+                break;
+            };
+            candidate = parent;
+        }
+    }
+    FALLBACK_LANGUAGE
+}
+
 #[derive(Clone, Copy)]
 pub struct Locale {
     code: &'static str,
@@ -140,9 +174,14 @@ pub struct Locale {
 impl Locale {
     pub fn from_code(code: &str) -> Self {
         let catalogs = catalogs();
+        let code = if code == AUTO_LANGUAGE {
+            match_system_language(catalogs, system::preferred_languages())
+        } else {
+            code
+        };
         let (code, catalog) = catalogs.get_key_value(code).unwrap_or_else(|| {
             catalogs
-                .get_key_value(DEFAULT_LANGUAGE)
+                .get_key_value(LEGACY_LANGUAGE)
                 .expect("default language exists")
         });
         Self { code, catalog }
@@ -287,58 +326,104 @@ mod tests {
     fn built_in_catalogs_have_matching_keys_and_placeholders() {
         let catalogs = load_catalogs(None);
         let english = &catalogs["en"].messages;
-        let russian = &catalogs["ru"].messages;
         assert_eq!(
-            english.keys().collect::<Vec<_>>(),
-            russian.keys().collect::<Vec<_>>()
+            catalogs.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["de", "en", "kk", "pl", "ru"]
         );
-        for (key, base) in english {
-            let translated = &russian[key];
-            assert!(
-                !base.trim().is_empty() && !translated.trim().is_empty(),
-                "{key}"
-            );
-            assert!(same_placeholders(base, translated), "{key}");
+        for (code, catalog) in &catalogs {
+            assert!(english.keys().eq(catalog.messages.keys()), "{code}");
+            for (key, base) in english {
+                let translated = &catalog.messages[key];
+                assert!(!translated.trim().is_empty(), "{code}: {key}");
+                assert!(same_placeholders(base, translated), "{code}: {key}");
+            }
         }
+    }
+
+    #[test]
+    fn bundled_fonts_cover_every_builtin_translation() {
+        let catalogs = load_catalogs(None);
+        let ctx = eframe::egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            ctx.fonts_mut(|fonts| {
+                let font = eframe::egui::FontId::default();
+                for (code, catalog) in &catalogs {
+                    for text in std::iter::once(&catalog.name).chain(catalog.messages.values()) {
+                        assert!(fonts.has_glyphs(&font, text), "{code}: {text}");
+                    }
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn auto_uses_preference_order_regional_matches_and_english_fallback() {
+        let mut catalogs = load_catalogs(None);
+        catalogs.insert("de-ch".into(), builtin(include_str!("../locales/de.json")));
+        assert_eq!(
+            match_system_language(&catalogs, ["DE-ch", "pl-PL"]),
+            "de-ch"
+        );
+        assert_eq!(match_system_language(&catalogs, ["de-AT", "pl-PL"]), "de");
+        assert_eq!(
+            match_system_language(&catalogs, ["fr-FR", "pl_PL.UTF-8"]),
+            "pl"
+        );
+        assert_eq!(
+            match_system_language(&catalogs, ["kk-Cyrl-KZ", "ru-RU"]),
+            "kk"
+        );
+        assert_eq!(match_system_language(&catalogs, ["fr-FR", "it-IT"]), "en");
+        assert_eq!(
+            match_system_language(&catalogs, std::iter::empty::<&str>()),
+            "en"
+        );
     }
 
     #[test]
     fn loads_partial_catalogs_and_skips_invalid_translations() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
-            directory.path().join("de.json"),
-            r#"{"name":"Deutsch","messages":{"settings":"Einstellungen","record_count":"Einträge: {total}"}}"#,
+            directory.path().join("fr.json"),
+            r#"{"name":"Français","messages":{"settings":"Paramètres","record_count":"Entrées : {total}"}}"#,
         ).unwrap();
-        fs::write(directory.path().join("fr.json"), "invalid json").unwrap();
+        fs::write(directory.path().join("es.json"), "invalid json").unwrap();
+        fs::write(
+            directory.path().join("auto.json"),
+            r#"{"name":"Override","messages":{}}"#,
+        )
+        .unwrap();
         fs::write(
             directory.path().join("ru.json"),
             r#"{"name":"Override","messages":{}}"#,
         )
         .unwrap();
         let catalogs = load_catalogs(Some(directory.path()));
-        assert_eq!(catalogs["de"].name, "Deutsch");
-        assert_eq!(catalogs["de"].messages["settings"], "Einstellungen");
-        assert!(!catalogs["de"].messages.contains_key("record_count"));
+        assert_eq!(catalogs["fr"].name, "Français");
+        assert_eq!(catalogs["fr"].messages["settings"], "Paramètres");
+        assert!(!catalogs["fr"].messages.contains_key("record_count"));
         assert!(
             catalogs[FALLBACK_LANGUAGE]
                 .messages
                 .contains_key("record_count")
         );
         assert_eq!(catalogs["ru"].name, "Русский");
-        assert!(!catalogs.contains_key("fr"));
+        assert!(!catalogs.contains_key("es"));
+        assert!(!catalogs.contains_key(AUTO_LANGUAGE));
     }
 
     #[test]
     fn existing_preferences_keep_the_default_and_a_saved_choice_renders_messages() {
         let mut preferences: Preferences =
             serde_json::from_str(r#"{"appearance":"Light","hotkey":"Ctrl+Shift+O"}"#).unwrap();
-        assert_eq!(preferences.language, DEFAULT_LANGUAGE);
+        assert_eq!(preferences.language, AUTO_LANGUAGE);
         assert!(preferences.appearance == Appearance::Light);
         assert_eq!(preferences.hotkey, "Ctrl+Shift+O");
 
         let message = Message::new("qr_image_error")
             .with("index", 2)
             .with_detail(MigrationError::Version(3).into());
+        preferences.language = "ru".into();
         assert_eq!(
             message.render(Locale::from_code(&preferences.language)),
             "Изображение 2. Версия экспорта Google Authenticator 3 не поддерживается",
@@ -350,6 +435,6 @@ mod tests {
             message.render(Locale::from_code(&loaded.language)),
             "Image 2. Google Authenticator export version 3 is unsupported",
         );
-        assert_eq!(Locale::from_code("missing").code(), DEFAULT_LANGUAGE);
+        assert_eq!(Locale::from_code("missing").code(), LEGACY_LANGUAGE);
     }
 }

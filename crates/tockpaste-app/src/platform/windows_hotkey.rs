@@ -4,6 +4,7 @@ use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -21,6 +22,64 @@ use windows_sys::Win32::{
 };
 
 const CAPTURE_SUBCLASS: usize = 1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shortcut {
+    modifiers: HOT_KEY_MODIFIERS,
+    key: VIRTUAL_KEY,
+}
+
+impl Shortcut {
+    pub fn parse(binding: &str) -> Result<Self, Message> {
+        let binding: HotKey = binding
+            .parse()
+            .map_err(|_| Message::new("shortcut_parse_error"))?;
+        let key = match binding.key {
+            Code::NumpadEnter => Some(VK_RETURN),
+            Code::NumpadEqual => Some(VK_E),
+            Code::MediaPlay => Some(VK_PLAY),
+            Code::MediaPause => Some(VK_PAUSE),
+            code => (VK_BACK..=VK_OEM_7).find(|&key| {
+                key_name(key)
+                    .and_then(|name| name.parse::<HotKey>().ok())
+                    .is_some_and(|binding| binding.key == code)
+            }),
+        }
+        .ok_or(Message::new("shortcut_register_error"))?;
+        let mut modifiers = 0;
+        for (binding_modifier, native_modifier) in [
+            (Modifiers::ALT, MOD_ALT),
+            (Modifiers::CONTROL, MOD_CONTROL),
+            (Modifiers::SHIFT, MOD_SHIFT),
+            (Modifiers::SUPER | Modifiers::META, MOD_WIN),
+        ] {
+            if binding.mods.intersects(binding_modifier) {
+                modifiers |= native_modifier;
+            }
+        }
+        Ok(Self { modifiers, key })
+    }
+
+    pub fn id(self) -> u32 {
+        (self.modifiers << 8) | u32::from(self.key)
+    }
+
+    pub fn register(self, window: HWND) -> bool {
+        // Only the press is needed. MOD_NOREPEAT handles held keys in the OS.
+        unsafe {
+            RegisterHotKey(
+                window,
+                self.id() as i32,
+                self.modifiers | MOD_NOREPEAT,
+                u32::from(self.key),
+            ) != 0
+        }
+    }
+
+    pub fn unregister(self, window: HWND) -> bool {
+        unsafe { UnregisterHotKey(window, self.id() as i32) != 0 }
+    }
+}
 
 thread_local! {
     static SESSION: RefCell<Option<Arc<Mutex<Recording>>>> = const { RefCell::new(None) };
@@ -418,7 +477,6 @@ fn key_name(key: u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use global_hotkey::hotkey::HotKey;
 
     #[test]
     fn keeps_modifiers_and_finishes_after_the_last_key_is_released() {
@@ -452,7 +510,7 @@ mod tests {
             VK_LEFT,
         ] {
             let binding = binding_text(&[VK_RMENU], key).unwrap();
-            assert!(binding.parse::<HotKey>().is_ok(), "{binding}");
+            assert_eq!(Shortcut::parse(&binding).unwrap().key, key, "{binding}");
         }
     }
 

@@ -240,8 +240,10 @@ mod backend {
             next_frame = Instant::now() + Duration::from_millis(100);
             let image = decode_frame(&frame).ok_or(Message::new("camera_format_error"))?;
             let codes = decode_camera_qr(image.to_luma8());
-            let image = if image.width().max(image.height()) > 1280 {
-                image.resize(1280, 1280, FilterType::Triangle)
+            let pixels_per_point = ctx.input_for(viewport, |input| input.pixels_per_point());
+            let preview_limit = (640.0 * pixels_per_point).ceil().clamp(640.0, 1280.0) as u32;
+            let image = if image.width().max(image.height()) > preview_limit {
+                image.resize(preview_limit, preview_limit, FilterType::Triangle)
             } else {
                 image
             };

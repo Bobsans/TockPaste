@@ -2,6 +2,7 @@
   "name": "Русский",
   "messages": {
     "language": "Язык",
+    "language_auto": "Авто",
     "version": "Версия {version}",
     "about_description": "Локальное хранилище одноразовых кодов (TOTP)",
     "qr_missing": "Не хватает QR-кодов экспорта: {missing}. Номера: {indices}{suffix}",
@@ -120,6 +121,7 @@
     "record_title": "Название записи",
     "otp_digits": "{digits} цифр",
     "seconds_suffix": " с",
+    "code_renews_in": "Новый код через {seconds} с",
     "quick_needs_vault": "Сначала создайте или откройте хранилище",
     "open_app": "Открыть TockPaste",
     "quick_unlock": "Разблокируйте хранилище",
