@@ -6,14 +6,6 @@
 
 TockPaste now supports global shortcuts and the system tray on Linux. Open the quick panel from another app, find an account, and press **Enter** to copy its code. Paste the code into the site yourself.
 
-### Download
-
-| Platform | Archive | After extracting |
-| --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-windows-x64.zip) | Run `tockpaste.exe` |
-| Linux x64 | [TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-linux-x64.tar.gz) | Run `./tockpaste` from the application directory |
-| macOS on Apple Silicon | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-macos-arm64.zip) | Open `TockPaste.app` |
-
 ### Linux desktop integration
 
 - **X11.** Press **Ctrl+Alt+O** to open the quick panel. Record a different shortcut in **Settings → Application → Quick access**. If the new shortcut is already taken, the previous one stays active.
@@ -28,14 +20,6 @@ The README, screenshots, guides, changelog, and release notes are now in English
 ## [0.3.1] — 2026-12-12
 
 This was the first release to include Linux and macOS downloads alongside Windows. It introduced account cards, five color palettes, and ten additional languages. Vaults from 0.2.0 open without conversion.
-
-### Download
-
-| Platform | Archive | After extracting |
-| --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-windows-x64.zip) | Run `tockpaste.exe` |
-| Linux x64 | [TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-linux-x64.tar.gz) | Run `./tockpaste` from the application directory |
-| macOS on Apple Silicon | [ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.3.1/tockpaste-v0.3.1-macos-arm64.zip) | Open `TockPaste.app` |
 
 In this version, only Windows supports the global shortcut, system tray, and Windows Hello. On all three platforms, click the magnifying glass in the title bar to open the quick panel.
 

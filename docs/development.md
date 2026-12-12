@@ -27,7 +27,7 @@ On a minimal Ubuntu installation, install `libxkbcommon-x11-0` for X11 or XWayla
 [GitHub Actions](../.github/workflows/ci.yml) runs tests and release builds on Windows x64, Linux x64, and macOS ARM64 for pull requests, pushes to `main`, and new `v<version>` tags. When all three builds for a new tag succeed, the workflow publishes one release with three archives and notes from the [changelog](../CHANGELOG.md). A suffix such as `-rc.1` marks a prerelease.
 
 1. Add user-facing changes to **Unreleased** in `CHANGELOG.md`. At release time, move them under a dated heading such as `## [0.4.0] — 2026-12-12`.
-2. Update `workspace.package.version` in `Cargo.toml` and run `cargo check --workspace` to refresh `Cargo.lock`. Check the archive links in the README and the new changelog section.
+2. Update `workspace.package.version` in `Cargo.toml` and run `cargo check --workspace` to refresh `Cargo.lock`. Link to the [Releases page](https://github.com/Bobsans/TockPaste/releases) from the README. GitHub lists the archives under Assets, so omit download tables from the README and release notes.
 3. Run `cargo test --locked --workspace`, commit the changes, and push to `main`.
 4. Create and push a matching annotated tag. For version 0.4.0, use the following commands.
 

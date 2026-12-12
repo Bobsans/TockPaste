@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="#download">Download TockPaste</a></strong> ·
+  <strong><a href="https://github.com/Bobsans/TockPaste/releases">Download TockPaste</a></strong> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#import-from-google-authenticator">Import from Google Authenticator</a> ·
   <a href="CHANGELOG.md">What’s new</a>
@@ -30,16 +30,6 @@
     <img src="docs/screenshots/light.png" width="900" alt="TockPaste with sample accounts, countdowns on the left, and the selected GitHub record and Copy code button on the right">
   </picture>
 </p>
-
-## Download
-
-| Platform | TockPaste 0.4.0 | After extracting |
-| --- | --- | --- |
-| Windows x64 | [Download ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-windows-x64.zip) | Run `tockpaste.exe` |
-| Linux x64 | [Download TAR.GZ](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-linux-x64.tar.gz) | Run `./tockpaste` from the application directory |
-| macOS on Apple Silicon | [Download ZIP](https://github.com/Bobsans/TockPaste/releases/download/v0.4.0/tockpaste-v0.4.0-macos-arm64.zip) | Open `TockPaste.app` |
-
-[All versions and release notes](https://github.com/Bobsans/TockPaste/releases)
 
 ## Copy a code in a few keystrokes
 
