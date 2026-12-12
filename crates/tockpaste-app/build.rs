@@ -6,6 +6,10 @@ fn main() {
     if target_os.as_deref() == Ok("windows") {
         println!("cargo::rerun-if-changed=assets/tockpaste.rc");
         println!("cargo::rerun-if-changed=assets/tockpaste.ico");
+        println!("cargo::rerun-if-changed=assets/tockpaste-orbit.ico");
+        println!("cargo::rerun-if-changed=assets/tockpaste-layers.ico");
+        println!("cargo::rerun-if-changed=assets/tockpaste-spark.ico");
+        println!("cargo::rerun-if-changed=assets/tockpaste-graphite.ico");
         embed_resource::compile_for("assets/tockpaste.rc", ["tockpaste"], embed_resource::NONE)
             .manifest_required()
             .expect("failed to embed the TockPaste Windows icon");

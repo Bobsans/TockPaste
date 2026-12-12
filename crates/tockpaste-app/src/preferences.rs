@@ -6,6 +6,7 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use crate::locale::{AUTO_LANGUAGE, Locale};
+use crate::palette::Palette;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Appearance {
@@ -54,8 +55,11 @@ impl Appearance {
 pub struct Preferences {
     pub language: String,
     pub appearance: Appearance,
+    pub palette: Palette,
+    pub transparency: u8,
     pub record_order: RecordOrder,
     pub hotkey: String,
+    pub show_tray_icon: bool,
     pub last_file: Option<PathBuf>,
 }
 
@@ -64,10 +68,53 @@ impl Default for Preferences {
         Self {
             language: AUTO_LANGUAGE.into(),
             appearance: Appearance::System,
+            palette: Palette::default(),
+            transparency: 20,
             record_order: RecordOrder::Manual,
             hotkey: "Ctrl+Alt+O".into(),
+            show_tray_icon: true,
             last_file: None,
         }
+    }
+}
+
+#[test]
+fn legacy_preferences_use_sand_and_palette_round_trips_independently() {
+    let mut prefs: Preferences =
+        serde_json::from_str(r#"{"appearance":"Dark","transparency":31}"#).unwrap();
+    assert_eq!(prefs.palette, Palette::Sand);
+    for palette in Palette::ALL {
+        prefs.palette = palette;
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: Preferences = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.palette, palette);
+        assert!(restored.appearance == Appearance::Dark);
+        assert_eq!(restored.transparency, 31);
+    }
+}
+
+#[test]
+fn tray_icon_is_visible_by_default_and_can_stay_hidden() {
+    let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+    assert!(prefs.show_tray_icon);
+    prefs.show_tray_icon = false;
+    let saved = serde_json::to_string(&prefs).unwrap();
+    let restored: Preferences = serde_json::from_str(&saved).unwrap();
+    assert!(!restored.show_tray_icon);
+}
+
+#[test]
+fn transparency_defaults_to_twenty_without_replacing_saved_values() {
+    let legacy: Preferences = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.transparency, 20);
+    for transparency in [0, 20, 44, 46] {
+        let prefs = Preferences {
+            transparency,
+            ..Default::default()
+        };
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: Preferences = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.transparency, transparency);
     }
 }
 

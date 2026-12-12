@@ -39,10 +39,12 @@ pub struct RecordDraft {
     pub title: String,
     pub parameters: Parameters,
     pub source: ImportSource,
+    pub pending_source: Option<ImportSource>,
     pub input: Zeroizing<String>,
     pub preview: Option<Record>,
     pub qr: QrImport,
     pub edit_index: Option<usize>,
+    pub advanced: bool,
 }
 
 impl RecordDraft {
@@ -53,10 +55,12 @@ impl RecordDraft {
             title: String::new(),
             parameters: Parameters::default(),
             source: ImportSource::Manual,
+            pending_source: None,
             input: Zeroizing::default(),
             preview: None,
             qr: QrImport::default(),
             edit_index: None,
+            advanced: false,
         }
     }
 
@@ -74,6 +78,7 @@ impl RecordDraft {
         self.parameters = record.parameters();
         self.input = Zeroizing::default();
         self.preview = Some(record);
+        self.advanced = true;
     }
 
     pub fn record(&self) -> Result<Record, tockpaste_core::RecordError> {
@@ -293,15 +298,18 @@ pub struct TockPaste {
     pub dialog_frame: NativeFrame,
     pub quick_frame: NativeFrame,
     pub about_frame: Option<NativeFrame>,
+    pub licenses: crate::views::Licenses,
+    #[cfg(windows)]
+    pub tray_menu: Option<crate::views::tray::TrayMenu>,
     copy_toast: Option<CopyToast>,
+    pub copied: Option<(usize, Instant)>,
     job: Option<Job>,
     root_visible: bool,
     exiting: bool,
 }
 
 impl TockPaste {
-    pub fn new(ctx: &egui::Context) -> Self {
-        let preferences = Preferences::load();
+    pub fn new(ctx: &egui::Context, preferences: Preferences) -> Self {
         let locale = Locale::from_code(&preferences.language);
         let path = preferences.last_file.clone().or_else(|| {
             data_directory()
@@ -309,8 +317,9 @@ impl TockPaste {
                 .filter(|path| path.is_file())
         });
         preferences.appearance.apply(ctx);
-        crate::views::configure_style(ctx);
-        let platform = Platform::new(ctx, &preferences.hotkey, locale);
+        preferences.palette.install(ctx);
+        crate::views::configure_localized_style(ctx, locale);
+        let platform = Platform::new(ctx, &preferences, locale);
         let dialog = path
             .as_ref()
             .map(|_| Dialog::Unlock(PasswordEntry::default()));
@@ -336,7 +345,11 @@ impl TockPaste {
             dialog_frame: NativeFrame::default(),
             quick_frame: NativeFrame::default(),
             about_frame: None,
+            licenses: Default::default(),
+            #[cfg(windows)]
+            tray_menu: None,
             copy_toast: None,
+            copied: None,
             job: None,
             root_visible: true,
             exiting: false,
@@ -348,8 +361,12 @@ impl TockPaste {
     }
 
     pub fn set_language(&mut self, ctx: &egui::Context, code: &str) {
+        let was_japanese = self.locale.code() == "ja";
         self.preferences.language = code.into();
         self.locale = Locale::from_code(code);
+        if was_japanese != (self.locale.code() == "ja") {
+            crate::views::icons::configure(ctx, self.locale.code());
+        }
         self.platform.set_tray_locale(self.locale);
         self.save_preferences();
         ctx.request_repaint();
@@ -761,6 +778,7 @@ impl TockPaste {
     }
 
     fn invalidate_record_filters(&mut self) {
+        self.copied = None;
         self.record_filter = RecordFilter::default();
         if let Some(quick) = &mut self.quick {
             quick.record_filter = RecordFilter::default();
@@ -942,13 +960,17 @@ impl TockPaste {
         })();
         match result {
             Ok(Some(message)) => {
+                self.copied = Some((index, Instant::now() + COPY_TOAST_DURATION));
                 self.close_quick();
                 #[cfg(windows)]
                 {
                     self.copy_toast = None;
+                    let visuals = &ctx.style().visuals;
                     self.copy_toast = CopyToast::show(
                         self.locale().text("code_copied"),
-                        &ctx.style().visuals,
+                        visuals,
+                        self.preferences.palette.colors(visuals.dark_mode).secondary,
+                        self.preferences.transparency,
                         COPY_TOAST_DURATION,
                     );
                 }
@@ -976,6 +998,7 @@ impl TockPaste {
     pub fn lock(&mut self) {
         self.platform.cancel_hotkey_capture();
         self.vault = None;
+        self.copied = None;
         self.record_filter = RecordFilter::default();
         self.platform.set_tray_unlocked(false);
         self.query.clear();
@@ -1006,6 +1029,7 @@ impl TockPaste {
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         } else {
             window::forget_child_position(ctx, id);
+            self.licenses = Default::default();
             self.about_frame = Some(NativeFrame::at_cursor());
         }
     }
@@ -1025,7 +1049,7 @@ impl TockPaste {
 
     pub fn close_main(&mut self, ctx: &egui::Context) {
         self.platform.cancel_hotkey_capture();
-        if !self.platform.has_tray() {
+        if !self.platform.can_run_in_background() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -1075,7 +1099,7 @@ impl TockPaste {
             return;
         }
         ctx.request_repaint_after(remaining);
-        crate::views::show_copy_toast(ctx, &mut toast.frame, locale);
+        crate::views::show_copy_toast(ctx, &mut toast.frame, locale, self.preferences.transparency);
     }
 
     fn update_main(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -1086,7 +1110,21 @@ impl TockPaste {
         #[cfg(windows)]
         self.platform.bind_main_window(frame);
         for command in self.platform.poll() {
+            #[cfg(windows)]
+            if self.tray_menu.take().is_some() {
+                ctx.send_viewport_cmd_to(
+                    crate::views::tray::id(),
+                    egui::ViewportCommand::Visible(false),
+                );
+                if matches!(command, Command::TrayMenu(_)) {
+                    continue;
+                }
+            }
             match command {
+                #[cfg(windows)]
+                Command::TrayMenu(point) => {
+                    self.tray_menu = Some(crate::views::tray::TrayMenu::new(point));
+                }
                 Command::Open => self.show_root(ctx),
                 Command::Quick => self.open_quick(ctx),
                 Command::Lock => self.lock(),
@@ -1110,7 +1148,7 @@ impl TockPaste {
             if self.dialog.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd_to(crate::views::dialog_id(), egui::ViewportCommand::Focus);
-            } else if self.platform.has_tray() {
+            } else if self.platform.can_run_in_background() {
                 self.close_main(ctx);
             }
         }
@@ -1138,8 +1176,8 @@ thread_local! {
 pub struct Desktop(Rc<RefCell<TockPaste>>);
 
 impl Desktop {
-    pub fn new(ctx: &egui::Context) -> Self {
-        let app = Rc::new(RefCell::new(TockPaste::new(ctx)));
+    pub fn new(ctx: &egui::Context, preferences: Preferences) -> Self {
+        let app = Rc::new(RefCell::new(TockPaste::new(ctx, preferences)));
         DESKTOP_APP.with_borrow_mut(|current| *current = Rc::downgrade(&app));
         Self(app)
     }
@@ -1175,8 +1213,8 @@ impl Desktop {
 }
 
 impl eframe::App for Desktop {
-    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        window::background(visuals.dark_mode).to_normalized_gamma_f32()
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -1191,6 +1229,11 @@ impl eframe::App for Desktop {
         self.show_independent(ctx, crate::views::quick_id(), quick, TockPaste::paint_quick);
         let about = self.0.borrow().about_viewport(ctx);
         self.show_independent(ctx, crate::views::about_id(), about, TockPaste::paint_about);
+        #[cfg(windows)]
+        {
+            let menu = self.0.borrow().tray_viewport(ctx);
+            self.show_independent(ctx, crate::views::tray::id(), menu, TockPaste::paint_tray);
+        }
     }
 }
 

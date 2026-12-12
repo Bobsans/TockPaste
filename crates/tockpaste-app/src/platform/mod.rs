@@ -19,6 +19,8 @@ pub use windows_event_loop::run_native;
 
 #[derive(Clone, Copy)]
 pub enum Command {
+    #[cfg(windows)]
+    TrayMenu([i32; 2]),
     Open,
     Quick,
     Lock,
@@ -36,7 +38,7 @@ pub struct Platform {
 
 #[cfg(not(windows))]
 impl Platform {
-    pub fn new(_: &eframe::egui::Context, _: &str, _: Locale) -> Self {
+    pub fn new(_: &eframe::egui::Context, _: &crate::preferences::Preferences, _: Locale) -> Self {
         Self { clipboard: None }
     }
 
@@ -44,7 +46,7 @@ impl Platform {
         Vec::new()
     }
 
-    pub fn has_tray(&self) -> bool {
+    pub fn can_run_in_background(&self) -> bool {
         false
     }
 

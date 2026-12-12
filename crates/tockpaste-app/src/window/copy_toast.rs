@@ -67,6 +67,7 @@ struct PaintData {
     width: i32,
     height: i32,
     background: u32,
+    background_opacity: f32,
     border: u32,
     badge: u32,
     accent: u32,
@@ -74,7 +75,13 @@ struct PaintData {
 }
 
 impl DesktopCopyToast {
-    pub fn show(label: &str, visuals: &Visuals, duration: Duration) -> Option<Self> {
+    pub fn show(
+        label: &str,
+        visuals: &Visuals,
+        secondary: Color32,
+        transparency: u8,
+        duration: Duration,
+    ) -> Option<Self> {
         static REGISTERED: OnceLock<bool> = OnceLock::new();
         let instance = unsafe { GetModuleHandleW(null_mut()) };
         if !REGISTERED.get_or_init(|| unsafe {
@@ -129,10 +136,15 @@ impl DesktopCopyToast {
             dpi,
             width,
             height,
-            background: colorref(super::header_fill(visuals.dark_mode)),
+            background: colorref(visuals.window_fill),
+            background_opacity: if super::high_contrast() {
+                1.0
+            } else {
+                super::background_opacity(transparency)
+            },
             border: colorref(visuals.widgets.noninteractive.bg_stroke.color),
-            badge: colorref(visuals.selection.bg_fill),
-            accent: colorref(super::accent(visuals.dark_mode)),
+            badge: colorref(visuals.window_fill.lerp_to_gamma(secondary, 0.14)),
+            accent: colorref(secondary),
             text: colorref(visuals.text_color()),
         };
         let Some(surface) = Surface::new(&data) else {
@@ -309,6 +321,7 @@ impl Surface {
                 size.cx as usize * size.cy as usize,
             );
             let scale = data.dpi as f32 / 96.0;
+            composite_text(pixels, data.background, data.text, data.background_opacity);
             composite_badge(pixels, size, scale, data.badge, data.accent);
             composite_capsule(pixels, size, scale, data.border);
             Some(surface)
@@ -357,6 +370,21 @@ fn bgr(color: u32) -> [u8; 3] {
     [blue, green, red]
 }
 
+// GDI draws a grayscale coverage mask. Blend the text over the translucent
+// surface in premultiplied BGRA, keeping the lettering itself opaque.
+fn composite_text(pixels: &mut [[u8; 4]], background: u32, text: u32, opacity: f32) {
+    let background = bgr(background);
+    let text = bgr(text);
+    for pixel in pixels {
+        let coverage = f32::from(pixel[0]) / 255.0;
+        let base = (1.0 - coverage) * opacity;
+        for ((channel, background), text) in pixel.iter_mut().zip(background).zip(text) {
+            *channel = (base * f32::from(background) + coverage * f32::from(text)).round() as u8;
+        }
+        pixel[3] = ((base + coverage) * 255.0).round() as u8;
+    }
+}
+
 fn composite_badge(pixels: &mut [[u8; 4]], size: SIZE, scale: f32, badge: u32, accent: u32) {
     let center = vec2(24.0 * scale, size.cy as f32 / 2.0);
     let radius = 10.0 * scale;
@@ -376,6 +404,8 @@ fn composite_badge(pixels: &mut [[u8; 4]], size: SIZE, scale: f32, badge: u32, a
             let distance = distance_to_segment(point, start, joint)
                 .min(distance_to_segment(point, joint, end));
             let check_coverage = (half_stroke + 0.5 - distance).clamp(0.0, 1.0);
+            pixel[3] = (f32::from(pixel[3]) * (1.0 - circle_coverage) + 255.0 * circle_coverage)
+                .round() as u8;
             for ((channel, badge), accent) in pixel.iter_mut().zip(badge).zip(accent) {
                 let base = f32::from(*channel) * (1.0 - circle_coverage)
                     + f32::from(badge) * circle_coverage;
@@ -408,7 +438,7 @@ fn composite_capsule(pixels: &mut [[u8; 4]], size: SIZE, border_width: f32, bord
                 *channel = (inner * f32::from(*channel) + (outer - inner) * f32::from(border))
                     .round() as u8;
             }
-            pixel[3] = (outer * 255.0).round() as u8;
+            pixel[3] = (inner * f32::from(pixel[3]) + (outer - inner) * 255.0).round() as u8;
         }
     }
 }
@@ -430,7 +460,7 @@ fn paint(dc: HDC, data: &PaintData) -> bool {
             return false;
         }
         SelectObject(dc, GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, data.background);
+        SetDCBrushColor(dc, 0);
         FillRect(
             dc,
             &RECT {
@@ -462,7 +492,7 @@ fn paint(dc: HDC, data: &PaintData) -> bool {
             SelectObject(dc, font);
         }
         SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, data.text);
+        SetTextColor(dc, 0x00ff_ffff);
         let mut bounds = RECT {
             left: px(43),
             top: 0,
@@ -511,9 +541,22 @@ mod tests {
     }
 
     #[test]
+    fn transparency_affects_only_the_toast_background() {
+        for transparency in [0, 20, 46] {
+            let opacity = super::super::background_opacity(transparency);
+            let mut pixels = [[0; 4], [128; 4], [255; 4]];
+            composite_text(&mut pixels, 0x00ff_ffff, 0x0011_2233, opacity);
+            assert_eq!(pixels[0], [(opacity * 255.0).round() as u8; 4]);
+            assert_eq!(pixels[2], [0x11, 0x22, 0x33, 255]);
+            assert!(pixels[1][3] >= pixels[0][3]);
+            assert!(pixels.iter().all(|p| p[..3].iter().all(|v| *v <= p[3])));
+        }
+    }
+
+    #[test]
     fn capsule_edge_is_antialiased_and_premultiplied() {
         let size = SIZE { cx: 216, cy: 46 };
-        let mut pixels = vec![[200, 190, 180, 0]; (size.cx * size.cy) as usize];
+        let mut pixels = vec![[200, 190, 180, 255]; (size.cx * size.cy) as usize];
         composite_capsule(&mut pixels, size, 1.0, 0x00ee_e1db);
         assert_eq!(pixels[0], [0; 4]);
         assert_eq!(

@@ -1,7 +1,8 @@
 use crate::locale::Locale;
+use crate::palette::Palette;
 use eframe::egui::{
     self, Align, Button, Color32, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, ViewportCommand,
-    ViewportId, WidgetInfo, WidgetType, pos2, vec2,
+    ViewportId, WidgetInfo, WidgetType, vec2,
 };
 
 #[cfg(windows)]
@@ -10,13 +11,37 @@ mod copy_toast;
 pub use copy_toast::DesktopCopyToast;
 
 const HEADER_HEIGHT: f32 = 56.0;
-pub const GUTTER: i8 = 24;
+pub const GUTTER: i8 = 18;
+// Match Windows 11's standard rounded frame, including at fractional DPI.
+pub const PANEL_RADIUS: u8 = if cfg!(windows) { 8 } else { 12 };
 
-pub fn viewport(title: &str) -> egui::ViewportBuilder {
+pub fn motion_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut enabled = 1_i32;
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                (&mut enabled as *mut i32).cast(),
+                0,
+            );
+        }
+        enabled != 0
+    }
+    #[cfg(not(windows))]
+    true
+}
+
+pub fn viewport(title: &str, palette: Palette) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(title)
         .with_decorations(false)
-        .with_icon(crate::app_icon())
+        .with_transparent(cfg!(windows))
+        .with_icon(palette.icon())
 }
 
 pub fn child_viewport(
@@ -31,7 +56,7 @@ pub fn child_viewport(
             size.min((monitor - vec2(48.0, 90.0)).max(vec2(300.0, 180.0)))
         })
     });
-    let mut builder = viewport(title)
+    let mut builder = viewport(title, Palette::current(ctx))
         .with_inner_size(size)
         .with_taskbar(false)
         .with_visible(false)
@@ -50,37 +75,28 @@ pub fn forget_child_position(ctx: &egui::Context, id: ViewportId) {
     ctx.data_mut(|data| data.remove::<egui::Pos2>(id.0));
 }
 
-pub fn header_fill(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(32, 38, 54)
-    } else {
-        Color32::from_rgb(245, 247, 252)
-    }
+pub fn background_opacity(transparency: u8) -> f32 {
+    1.0 - f32::from(transparency.min(46)) / 100.0
 }
 
-pub fn background(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(27, 32, 48)
+fn shell_color(base: Color32, glass: bool, transparency: u8) -> Color32 {
+    if glass {
+        base.gamma_multiply(background_opacity(transparency))
     } else {
-        Color32::WHITE
-    }
-}
-
-pub fn accent(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(170, 180, 255)
-    } else {
-        Color32::from_rgb(65, 76, 197)
+        base
     }
 }
 
 pub fn app_mark(ui: &mut Ui, size: f32) {
-    let ctx = ui.ctx();
-    let id = egui::Id::new("tockpaste-app-mark");
-    let texture = ctx
-        .data(|data| data.get_temp::<egui::TextureHandle>(id))
+    let texture = icon_texture(ui.ctx(), Palette::current(ui.ctx()));
+    ui.image((texture.id(), Vec2::splat(size)));
+}
+
+pub fn icon_texture(ctx: &egui::Context, palette: Palette) -> egui::TextureHandle {
+    let id = egui::Id::new(("tockpaste-app-mark", palette));
+    ctx.data(|data| data.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
-            let icon = crate::app_icon();
+            let icon = palette.icon();
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [icon.width as usize, icon.height as usize],
                 &icon.rgba,
@@ -92,8 +108,7 @@ pub fn app_mark(ui: &mut Ui, size: f32) {
             );
             ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
             texture
-        });
-    ui.image((texture.id(), Vec2::splat(size)));
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +180,20 @@ fn control(ui: &mut Ui, locale: Locale, control: Control, enabled: bool) -> bool
     response.clicked()
 }
 
+pub fn drag_area(ui: &Ui, rect: Rect, main: bool) {
+    if !rect.is_positive() {
+        return;
+    }
+    let drag = ui.interact(rect, ui.id().with("drag"), Sense::click_and_drag());
+    if main && drag.double_clicked() {
+        let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
+        ui.ctx()
+            .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    } else if drag.drag_started() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+}
+
 pub fn title_bar(
     ctx: &egui::Context,
     locale: Locale,
@@ -176,18 +205,18 @@ pub fn title_bar(
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
     egui::TopBottomPanel::top("window-title")
         .exact_height(HEADER_HEIGHT)
-        .frame(
-            egui::Frame::new()
-                .fill(header_fill(ctx.style().visuals.dark_mode))
-                .inner_margin(egui::Margin::symmetric(GUTTER, 8)),
-        )
+        .show_separator_line(false)
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(GUTTER, 8)))
         .show(ctx, |ui| {
             let mut closed = false;
             ui.horizontal_centered(|ui| {
                 let drag_left = ui.next_widget_position().x;
-                app_mark(ui, 28.0);
+                app_mark(ui, 25.0);
                 ui.add(
-                    egui::Label::new(RichText::new(brand).size(15.0).strong()).selectable(false),
+                    egui::Label::new(
+                        RichText::new(brand).font(crate::views::icons::semibold(15.0)),
+                    )
+                    .selectable(false),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if control(ui, locale, Control::Close, can_close) {
@@ -209,23 +238,13 @@ pub fn title_bar(
                         if control(ui, locale, Control::Minimize, true) {
                             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                         }
-                        ui.separator();
+                        ui.add_space(12.0);
                     }
-                    let right = ui.next_widget_position().x;
                     actions(ui);
-                    let left = ui.next_widget_position().x;
-                    let top = ui.max_rect().top();
-                    let bottom = ui.max_rect().bottom();
-                    let bar =
-                        Rect::from_min_max(pos2(drag_left, top), pos2(left.min(right), bottom));
-                    if bar.width() > 0.0 {
-                        let drag = ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag());
-                        if main && drag.double_clicked() {
-                            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-                        } else if drag.drag_started() {
-                            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-                        }
-                    }
+                    let mut bar = ui.max_rect();
+                    bar.min.x = drag_left;
+                    bar.max.x = ui.next_widget_position().x;
+                    drag_area(ui, bar, main);
                 });
             });
             closed
@@ -276,6 +295,58 @@ fn edge(value: f32, min: f32, max: f32) -> i8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::pos2;
+
+    #[test]
+    fn only_a_composited_backdrop_allows_translucency() {
+        for dark in [true, false] {
+            let base = Palette::Sand.colors(dark).background;
+            assert_eq!(shell_color(base, false, 44), base);
+            assert_eq!(shell_color(base, true, 0), base);
+            assert_eq!(shell_color(base, true, 20).a(), 204);
+            assert_eq!(shell_color(base, true, 44).a(), 143);
+            assert_eq!(shell_color(base, true, 255), shell_color(base, true, 46));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn activation_style_updates_cannot_reintroduce_the_native_caption() {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GWL_STYLE, GetWindowLongW, SetWindowLongW, WS_CAPTION,
+            WS_OVERLAPPEDWINDOW, WS_SYSMENU, WS_THICKFRAME,
+        };
+        // A hidden test window exercises the same style messages as a winit
+        // activation change without touching the application or its vault.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                500,
+                300,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            let mut frame = NativeFrame::default();
+            native::apply(&mut frame, hwnd as isize, None, false);
+            SetWindowLongW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW as i32);
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            DestroyWindow(hwnd);
+            assert_eq!(style & WS_CAPTION, 0);
+            assert_eq!(
+                style & (WS_THICKFRAME | WS_SYSMENU),
+                WS_THICKFRAME | WS_SYSMENU
+            );
+        }
+    }
 
     #[test]
     fn title_bar_drags_from_the_icon_and_name_but_not_action_buttons() {
@@ -354,13 +425,47 @@ mod tests {
 #[derive(Default)]
 pub struct NativeFrame {
     shown: bool,
+    pub glass: bool,
+    opened_at: Option<std::time::Instant>,
     #[cfg(windows)]
     last: Option<(isize, bool)>,
     #[cfg(windows)]
     cursor_monitor: Option<native::HMONITOR>,
+    #[cfg(windows)]
+    menu_anchor: Option<[i32; 2]>,
+    #[cfg(windows)]
+    last_height: Option<f32>,
 }
 
 impl NativeFrame {
+    pub fn fade_in(&mut self, ui: &mut Ui) {
+        if ui.style().animation_time == 0.0 {
+            return;
+        }
+        let start = self.opened_at.get_or_insert_with(std::time::Instant::now);
+        let t = (start.elapsed().as_secs_f32() / ui.style().animation_time).min(1.0);
+        if t < 1.0 {
+            ui.multiply_opacity(1.0 - 0.28 * (1.0 - t).powi(3));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub fn paint_shell(&self, ctx: &egui::Context, transparency: u8) {
+        // Paint just one translucent layer across the caption, body and footer.
+        let fill = shell_color(ctx.style().visuals.panel_fill, self.glass, transparency);
+        ctx.layer_painter(egui::LayerId::background())
+            .rect_filled(ctx.content_rect(), 0, fill);
+    }
+
+    #[cfg(windows)]
+    pub fn at_tray(point: [i32; 2]) -> Self {
+        Self {
+            menu_anchor: Some(point),
+            cursor_monitor: native::monitor_at(point),
+            ..Self::default()
+        }
+    }
+
     pub fn at_cursor() -> Self {
         Self {
             #[cfg(windows)]
@@ -371,6 +476,27 @@ impl NativeFrame {
 
     pub fn is_shown(&self) -> bool {
         self.shown
+    }
+
+    pub fn dialog_viewport(
+        &self,
+        ctx: &egui::Context,
+        id: ViewportId,
+        title: &str,
+        size: [f32; 2],
+    ) -> egui::ViewportBuilder {
+        let builder = child_viewport(ctx, id, title, size);
+        #[cfg(windows)]
+        if self.shown
+            && let (Some(handle), Some(target), Some(current)) =
+                (self.handle(), builder.inner_size, self.last_height)
+            && (target.y - current).abs() > 0.5
+        {
+            // eframe normally applies an immediate viewport's new size after
+            // swapping buffers. Resize first so its input and paint sizes agree.
+            native::resize_dialog(handle, target.y * ctx.zoom_factor());
+        }
+        builder
     }
 
     #[cfg(windows)]
@@ -412,6 +538,15 @@ impl NativeFrame {
             if !ready {
                 return;
             }
+            let height = ctx.content_rect().height();
+            if self
+                .last_height
+                .replace(height)
+                .is_some_and(|old| height > old)
+                && self.menu_anchor.is_none()
+            {
+                native::fit_expanded_window(handle);
+            }
         }
         #[cfg(not(windows))]
         let _ = (title, owner);
@@ -433,15 +568,37 @@ impl NativeFrame {
 }
 
 #[cfg(windows)]
+pub fn high_contrast() -> bool {
+    unsafe {
+        use windows_sys::Win32::UI::{
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+            WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW},
+        };
+        let mut contrast = HIGHCONTRASTW {
+            cbSize: size_of::<HIGHCONTRASTW>() as u32,
+            ..Default::default()
+        };
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&mut contrast as *mut HIGHCONTRASTW).cast(),
+            0,
+        );
+        contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+}
+
+#[cfg(windows)]
 mod native {
     use std::{mem::size_of, ptr::null_mut};
 
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::{
-                DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-                DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+                DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+                DwmSetWindowAttribute,
             },
             Gdi::{
                 GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
@@ -452,15 +609,18 @@ mod native {
         UI::{
             Controls::MARGINS,
             HiDpi::GetDpiForWindow,
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                EnumThreadWindows, GWLP_HWNDPARENT, GetCursorPos, GetWindowRect, GetWindowTextW,
-                PostMessageW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-                WM_PAINT,
+                EnumThreadWindows, GWL_STYLE, GWLP_HWNDPARENT, GetClientRect, GetCursorPos,
+                GetWindowLongW, GetWindowRect, GetWindowTextW, PostMessageW, STYLESTRUCT,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+                SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WM_NCACTIVATE, WM_NCDESTROY,
+                WM_PAINT, WM_STYLECHANGING, WS_CAPTION,
             },
         },
     };
 
-    use super::{NativeFrame, background};
+    use super::NativeFrame;
     pub use windows_sys::Win32::Graphics::Gdi::HMONITOR;
 
     pub fn cursor_monitor() -> Option<HMONITOR> {
@@ -468,7 +628,11 @@ mod native {
         if unsafe { GetCursorPos(&mut cursor) } == 0 {
             return None;
         }
-        let monitor = unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) };
+        monitor_at([cursor.x, cursor.y])
+    }
+
+    pub fn monitor_at([x, y]: [i32; 2]) -> Option<HMONITOR> {
+        let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
         (!monitor.is_null()).then_some(monitor)
     }
 
@@ -503,16 +667,117 @@ mod native {
         query.result
     }
 
+    // winit updates the native styles when a viewport loses activation. Filter
+    // the proposed caption before Windows can paint it over our client area.
+    unsafe extern "system" fn frameless_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        if message == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0 {
+            // WM_STYLECHANGING supplies a writable STYLESTRUCT for this call.
+            unsafe {
+                (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION;
+            }
+        } else if message == WM_NCDESTROY {
+            unsafe {
+                RemoveWindowSubclass(hwnd, Some(frameless_proc), id);
+            }
+        }
+        // Keep focus notifications flowing to winit, but skip non-client repaints.
+        let param = if message == WM_NCACTIVATE { -1 } else { lparam };
+        unsafe { DefSubclassProc(hwnd, message, wparam, param) }
+    }
+
+    pub fn fit_expanded_window(handle: isize) {
+        let hwnd = handle as HWND;
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut rect = RECT::default();
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if GetMonitorInfoW(monitor, &mut info) == 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+                return;
+            }
+            if rect.bottom > info.rcWork.bottom {
+                let top = (info.rcWork.bottom - (rect.bottom - rect.top)).max(info.rcWork.top);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    rect.left,
+                    top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    pub fn resize_dialog(handle: isize, height: f32) {
+        let hwnd = handle as HWND;
+        let mut client = RECT::default();
+        let mut outer = RECT::default();
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            if dpi == 0
+                || GetClientRect(hwnd, &mut client) == 0
+                || GetWindowRect(hwnd, &mut outer) == 0
+            {
+                return;
+            }
+            let delta = (height * dpi as f32 / 96.0).round() as i32 - (client.bottom - client.top);
+            if delta != 0 {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    outer.right - outer.left,
+                    outer.bottom - outer.top + delta,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
     pub fn apply(frame: &mut NativeFrame, handle: isize, owner: Option<isize>, dark: bool) -> bool {
-        if frame.last == Some((handle, dark)) {
+        let hwnd = handle as HWND;
+        // winit keeps WS_CAPTION on undecorated windows and can restore it on
+        // style changes. DWM otherwise paints a second caption below our glass.
+        let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+        let has_caption = style & WS_CAPTION != 0;
+        if !has_caption && frame.last == Some((handle, dark)) {
             return true;
         }
         let initial = frame.last.is_none_or(|(last, _)| last != handle);
         frame.last = Some((handle, dark));
-        let hwnd = handle as HWND;
-        let [red, green, blue, _] = background(dark).to_array();
-        let color = u32::from_le_bytes([red, green, blue, 0]);
-        let margins = MARGINS {
+        if initial {
+            // No state pointer is retained. The HWND and this proc share the UI thread.
+            unsafe {
+                SetWindowSubclass(hwnd, Some(frameless_proc), 1, 0);
+            }
+        }
+        if has_caption {
+            unsafe {
+                SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_CAPTION) as i32);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+        let border = MARGINS {
             cxLeftWidth: 1,
             cxRightWidth: 1,
             cyTopHeight: 1,
@@ -520,7 +785,12 @@ mod native {
         };
         let rounded = DWMWCP_ROUND;
         let dark_mode = i32::from(dark);
-        // A one-pixel DWM frame gives the undecorated client native corners and shadow.
+        // Use the system acrylic material only when DWM accepts the whole frame.
+        let acrylic = DWMSBT_TRANSIENTWINDOW;
+        let glass = MARGINS {
+            cxLeftWidth: -1,
+            ..Default::default()
+        };
         unsafe {
             DwmSetWindowAttribute(
                 hwnd,
@@ -530,17 +800,21 @@ mod native {
             );
             DwmSetWindowAttribute(
                 hwnd,
-                DWMWA_CAPTION_COLOR as u32,
-                (&color as *const u32).cast(),
-                size_of::<u32>() as u32,
-            );
-            DwmSetWindowAttribute(
-                hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
                 (&rounded as *const i32).cast(),
                 size_of::<i32>() as u32,
             );
-            DwmExtendFrameIntoClientArea(hwnd, &margins);
+            frame.glass = !super::high_contrast()
+                && DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                    (&acrylic as *const i32).cast(),
+                    size_of::<i32>() as u32,
+                ) >= 0
+                && DwmExtendFrameIntoClientArea(hwnd, &glass) >= 0;
+            if !frame.glass {
+                DwmExtendFrameIntoClientArea(hwnd, &border);
+            }
             if initial {
                 if let Some(owner) = owner {
                     SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
@@ -549,24 +823,24 @@ mod native {
                     MonitorFromWindow(owner.unwrap_or(handle) as HWND, MONITOR_DEFAULTTONEAREST);
                 if let Some(monitor) = frame.cursor_monitor {
                     let dpi_before = GetDpiForWindow(hwnd);
-                    if !center_in_work_area(hwnd, monitor) {
-                        center_in_work_area(hwnd, fallback);
+                    if !place_in_work_area(hwnd, monitor, frame.menu_anchor) {
+                        place_in_work_area(hwnd, fallback, None);
                     } else if GetDpiForWindow(hwnd) != dpi_before {
                         // winit resizes the window on a DPI change. Center the new size and
                         // paint it at the new scale before revealing the viewport.
-                        center_in_work_area(hwnd, monitor);
+                        place_in_work_area(hwnd, monitor, frame.menu_anchor);
                         PostMessageW(hwnd, WM_PAINT, 0, 0);
                         return false;
                     }
                 } else {
-                    center_in_work_area(hwnd, fallback);
+                    place_in_work_area(hwnd, fallback, None);
                 }
             }
         }
         true
     }
 
-    unsafe fn center_in_work_area(hwnd: HWND, monitor: HMONITOR) -> bool {
+    unsafe fn place_in_work_area(hwnd: HWND, monitor: HMONITOR, anchor: Option<[i32; 2]>) -> bool {
         let mut monitor_info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -582,12 +856,26 @@ mod native {
         let area_height = area.bottom - area.top;
         let width = (rect.right - rect.left).min(area_width);
         let height = (rect.bottom - rect.top).min(area_height);
+        let (x, y) = if let Some([x, y]) = anchor {
+            let pad = (unsafe { GetDpiForWindow(hwnd) } as i32 / 16).max(4);
+            let above = y - height - pad;
+            let y = if above < area.top { y + pad } else { above };
+            (
+                (x - width / 2).clamp(area.left, area.right - width),
+                y.clamp(area.top, area.bottom - height),
+            )
+        } else {
+            (
+                area.left + (area_width - width) / 2,
+                area.top + (area_height - height) / 2,
+            )
+        };
         (unsafe {
             SetWindowPos(
                 hwnd,
                 null_mut(),
-                area.left + (area_width - width) / 2,
-                area.top + (area_height - height) / 2,
+                x,
+                y,
                 width,
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,

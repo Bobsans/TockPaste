@@ -5,7 +5,7 @@ use eframe::egui::{
     self, Align, Button, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea,
     TextEdit, Ui, Vec2,
 };
-use tockpaste_core::{AccessMode, Algorithm, Record, unix_time};
+use tockpaste_core::{Algorithm, Record, unix_time};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
@@ -14,86 +14,117 @@ use crate::app::{
     Dialog, ImportSource, Page, PasswordEntry, RecordDraft, TockPaste, display_path, file_label,
 };
 use crate::camera::{self, CameraScan};
-use crate::locale::{AUTO_LANGUAGE, Locale, Message};
-use crate::preferences::{Appearance, RecordOrder};
+use crate::locale::{Locale, Message};
+use crate::palette::Palette;
+use crate::preferences::RecordOrder;
 use crate::qr_import::{QrImport, decode_qr_image};
-#[cfg(windows)]
-use crate::system_unlock;
 use crate::window;
 
-const INSET: i8 = 16;
+pub(crate) mod icons;
+mod licenses;
+pub(crate) use licenses::Licenses;
+mod menu;
+mod settings;
+#[cfg(windows)]
+pub(crate) mod tray;
+use icons::{ActionIcon, semibold};
+use menu::Item;
+
+const INSET: i8 = 14;
 const CONTROL_HEIGHT: f32 = 40.0;
 const FIELD_PADDING: i8 = 10;
-const ROW_HEIGHT: f32 = 52.0;
-const ROW_GAP: f32 = 4.0;
-const STATUS_HEIGHT: f32 = 44.0;
-const QUICK_SEARCH_HEIGHT: f32 = 36.0;
+const ROW_HEIGHT: f32 = 58.0;
+const ROW_GAP: f32 = 3.0;
+const QUICK_SEARCH_HEIGHT: f32 = 46.0;
 const QUICK_SECTION_GAP: f32 = 10.0;
-const QUICK_FOOTER_HEIGHT: f32 = 32.0;
+const QUICK_FOOTER_HEIGHT: f32 = 42.0;
 const QUICK_FOOTER_TOP_PADDING: i8 = 6;
 
+#[cfg(test)]
 pub fn configure_style(ctx: &egui::Context) {
+    configure_localized_style(ctx, Locale::from_code("en"));
+}
+
+pub fn configure_localized_style(ctx: &egui::Context, locale: Locale) {
+    icons::configure(ctx, locale.code());
+    apply_palette(ctx, Palette::current(ctx));
+}
+
+fn apply_palette(ctx: &egui::Context, palette: Palette) {
+    palette.install(ctx);
     ctx.all_styles_mut(|style| {
+        style.animation_time = if window::motion_enabled() { 0.15 } else { 0.0 };
         style.interaction.selectable_labels = false;
         style.spacing.item_spacing = egui::vec2(8.0, 12.0);
+        style.spacing.scroll = egui::style::ScrollStyle {
+            bar_width: 5.0,
+            bar_inner_margin: 10.0,
+            bar_outer_margin: 2.0,
+            handle_min_length: 26.0,
+            ..egui::style::ScrollStyle::solid()
+        };
         style.spacing.button_padding = egui::vec2(12.0, 8.0);
         style.spacing.interact_size.y = 36.0;
         style.spacing.text_edit_width = 330.0;
         style
             .text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
         style
             .text_styles
             .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         let dark = style.visuals.dark_mode;
-        let border = if dark {
-            Color32::from_rgb(58, 65, 86)
+        let colors = palette.colors(dark);
+        let paper = colors.surface;
+        let accent = colors.accent;
+        let foreground = colors.text;
+        let border = paper.lerp_to_gamma(foreground, 0.14);
+        let selected = paper.lerp_to_gamma(accent, 0.10);
+        let visuals = &mut style.visuals;
+        // Avoid egui's extra edge coverage on dark backgrounds. Icons and
+        // text share this atlas and are rasterized at the monitor's DPI.
+        visuals.text_alpha_from_coverage = if dark {
+            egui::epaint::AlphaFromCoverage::Gamma(0.90)
         } else {
-            Color32::from_rgb(219, 225, 238)
+            egui::epaint::AlphaFromCoverage::Linear
         };
-        let foreground = if dark {
-            Color32::from_rgb(237, 240, 252)
+        visuals.panel_fill = colors.background;
+        visuals.window_fill = paper;
+        visuals.window_corner_radius = CornerRadius::same(window::PANEL_RADIUS);
+        visuals.menu_corner_radius = CornerRadius::same(window::PANEL_RADIUS);
+        visuals.extreme_bg_color = paper.lerp_to_gamma(foreground, 0.055);
+        visuals.override_text_color = Some(foreground);
+        visuals.hyperlink_color = accent;
+        visuals.weak_text_color = Some(colors.muted);
+        visuals.error_fg_color = if dark {
+            Color32::from_rgb(255, 151, 136)
         } else {
-            Color32::from_rgb(23, 32, 56)
+            Color32::from_rgb(172, 44, 36)
         };
-        let selected = if dark {
-            Color32::from_rgb(48, 57, 93)
-        } else {
-            Color32::from_rgb(237, 240, 255)
-        };
-        style.visuals.panel_fill = window::background(dark);
-        style.visuals.window_fill = window::background(dark);
-        style.visuals.extreme_bg_color = if dark {
-            Color32::from_rgb(20, 24, 37)
-        } else {
-            window::background(false)
-        };
-        style.visuals.override_text_color = Some(foreground);
-        style.visuals.weak_text_color = Some(if dark {
-            Color32::from_rgb(176, 185, 207)
-        } else {
-            Color32::from_rgb(88, 100, 123)
-        });
-        style.visuals.selection.bg_fill = selected;
-        style.visuals.selection.stroke = egui::Stroke::new(1.0_f32, window::accent(dark));
+        visuals.selection.bg_fill = selected;
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, accent);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, border);
+        visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
         let widgets = &mut style.visuals.widgets;
         widgets.noninteractive.bg_stroke.color = border;
+        widgets.noninteractive.fg_stroke.color = foreground;
+        widgets.noninteractive.corner_radius = CornerRadius::same(9);
         for state in [
             &mut widgets.inactive,
             &mut widgets.hovered,
             &mut widgets.active,
             &mut widgets.open,
         ] {
-            state.corner_radius = CornerRadius::same(7);
+            state.corner_radius = CornerRadius::same(9);
             state.fg_stroke.color = foreground;
             state.expansion = 0.0;
         }
-        widgets.inactive.bg_fill = window::background(dark);
-        widgets.inactive.weak_bg_fill = window::background(dark);
+        widgets.inactive.bg_fill = paper.lerp_to_gamma(foreground, 0.21);
+        widgets.inactive.weak_bg_fill = paper;
         widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, border);
         for state in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
+            state.bg_fill = selected;
             state.weak_bg_fill = selected;
-            state.bg_stroke = egui::Stroke::new(1.0_f32, window::accent(dark));
+            state.bg_stroke = egui::Stroke::new(1.0_f32, accent);
         }
     });
 }
@@ -112,9 +143,9 @@ pub fn about_id() -> egui::ViewportId {
 
 fn primary_text_color(ui: &Ui) -> Color32 {
     if ui.visuals().dark_mode {
-        Color32::from_rgb(21, 28, 74)
+        ui.visuals().panel_fill
     } else {
-        Color32::WHITE
+        ui.visuals().window_fill
     }
 }
 
@@ -122,267 +153,110 @@ fn primary_button(ui: &Ui, label: &str) -> Button<'static> {
     Button::new(
         RichText::new(label.to_owned())
             .color(primary_text_color(ui))
-            .strong(),
+            .font(semibold(14.0)),
     )
-    .fill(window::accent(ui.visuals().dark_mode))
-    .corner_radius(CornerRadius::same(8))
+    .fill(ui.visuals().selection.stroke.color)
+    .stroke(egui::Stroke::NONE)
+    .corner_radius(CornerRadius::same(9))
 }
 
 fn primary(ui: &mut Ui, label: &str) -> egui::Response {
     ui.add(primary_button(ui, label))
 }
 
-enum ActionIcon {
-    Folder,
-    Add,
-    Download,
-    Lock,
-    Settings,
-    Back,
-    ChevronDown,
-    Copy,
-    Edit,
-    Delete,
-}
-
-impl ActionIcon {
-    fn paint(self, painter: &egui::Painter, center: egui::Pos2, stroke: egui::Stroke) {
-        let point = |[x, y]: [f32; 2]| center + egui::vec2(x, y);
-        let line = |points: &[[f32; 2]]| {
-            let points: Vec<_> = points.iter().copied().map(point).collect();
-            let start = points[0];
-            let end = points[points.len() - 1];
-            painter.add(egui::Shape::line(points, stroke));
-            painter.circle_filled(start, stroke.width / 2.0, stroke.color);
-            painter.circle_filled(end, stroke.width / 2.0, stroke.color);
-        };
-        let outline = |min, max, radius: u8| {
-            painter.rect_stroke(
-                egui::Rect::from_two_pos(point(min), point(max)),
-                radius,
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-        };
-        match self {
-            Self::Folder => line(&[
-                [-7.0, -4.0],
-                [-6.0, -5.0],
-                [-2.5, -5.0],
-                [-0.5, -3.0],
-                [6.0, -3.0],
-                [7.0, -2.0],
-                [7.0, 4.5],
-                [6.0, 5.5],
-                [-6.0, 5.5],
-                [-7.0, 4.5],
-                [-7.0, -4.0],
-            ]),
-            Self::Add => {
-                line(&[[-5.5, 0.0], [5.5, 0.0]]);
-                line(&[[0.0, -5.5], [0.0, 5.5]]);
-            }
-            Self::Download => {
-                line(&[[0.0, -6.0], [0.0, 2.0]]);
-                line(&[[-3.0, -1.0], [0.0, 2.0], [3.0, -1.0]]);
-                line(&[[-6.0, 2.0], [-6.0, 6.0], [6.0, 6.0], [6.0, 2.0]]);
-            }
-            Self::Lock => {
-                painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                    [
-                        point([-3.5, -4.0]),
-                        point([-3.5, -8.7]),
-                        point([3.5, -8.7]),
-                        point([3.5, -4.0]),
-                    ],
-                    false,
-                    Color32::TRANSPARENT,
-                    stroke,
-                ));
-                line(&[[-3.5, -4.0], [-3.5, -1.5]]);
-                line(&[[3.5, -4.0], [3.5, -1.5]]);
-                outline([-6.0, -1.5], [6.0, 7.0], 2);
-                painter.circle_filled(point([0.0, 2.75]), 0.9, stroke.color);
-            }
-            Self::Settings => {
-                for (y, knob) in [(-5.0, -2.5), (0.0, 2.5), (5.0, -1.5)] {
-                    line(&[[-7.0, y], [knob - 2.0, y]]);
-                    line(&[[knob + 2.0, y], [7.0, y]]);
-                    painter.circle_stroke(point([knob, y]), 1.8, stroke);
-                }
-            }
-            Self::Back => {
-                line(&[[-6.0, 0.0], [6.0, 0.0]]);
-                line(&[[-1.0, -5.0], [-6.0, 0.0], [-1.0, 5.0]]);
-            }
-            Self::ChevronDown => line(&[[-3.5, -1.5], [0.0, 2.0], [3.5, -1.5]]),
-            Self::Copy => {
-                line(&[[-6.5, 2.0], [-6.5, -5.0], [-5.0, -6.5], [2.0, -6.5]]);
-                outline([-3.25, -3.25], [6.5, 6.5], 2);
-            }
-            Self::Edit => {
-                line(&[
-                    [-6.5, 6.5],
-                    [-6.0, 2.5],
-                    [3.5, -7.0],
-                    [5.0, -7.0],
-                    [7.0, -5.0],
-                    [7.0, -3.5],
-                    [-2.5, 6.0],
-                    [-6.5, 6.5],
-                ]);
-                line(&[[2.0, -5.5], [5.5, -2.0]]);
-            }
-            Self::Delete => {
-                line(&[[-6.5, -3.75], [6.5, -3.75]]);
-                line(&[[-2.5, -3.75], [-2.5, -6.5], [2.5, -6.5], [2.5, -3.75]]);
-                line(&[
-                    [-5.0, -3.75],
-                    [-4.25, 6.0],
-                    [-3.25, 7.0],
-                    [3.25, 7.0],
-                    [4.25, 6.0],
-                    [5.0, -3.75],
-                ]);
-                line(&[[-1.6, -0.5], [-1.6, 3.5]]);
-                line(&[[1.6, -0.5], [1.6, 3.5]]);
-            }
-        }
-    }
-
-    fn accent(self, ui: &Ui, center: egui::Pos2) {
-        self.paint(
-            ui.painter(),
-            center,
-            egui::Stroke::new(1.5_f32, window::accent(ui.visuals().dark_mode)),
-        );
-    }
-}
-
-enum IconButtonStyle {
-    Standard,
-    Selected,
-    Primary,
-    Destructive,
-}
-
-fn icon_button(ui: &mut Ui, icon: ActionIcon, label: &str, style: IconButtonStyle) -> bool {
-    let glyph = egui::Id::new("button-icon");
-    let button = Button::new(egui::Atom::custom(glyph, [18.0, 18.0]))
-        .min_size(Vec2::splat(36.0))
-        .corner_radius(8);
-    let visuals = ui.visuals();
-    let accent = window::accent(visuals.dark_mode);
-    let (button, color) = match style {
-        IconButtonStyle::Standard => (button, visuals.text_color()),
-        IconButtonStyle::Selected => (button.selected(true), accent),
-        IconButtonStyle::Primary => (button.fill(accent), primary_text_color(ui)),
-        IconButtonStyle::Destructive => {
-            let color = if visuals.dark_mode {
-                Color32::from_rgb(248, 135, 150)
-            } else {
-                Color32::from_rgb(177, 52, 73)
-            };
-            (button, color)
-        }
-    };
-    let button = button.atom_ui(ui);
-    if let Some(rect) = button.rect(glyph) {
-        icon.paint(
-            ui.painter(),
-            rect.center(),
-            egui::Stroke::new(1.55_f32, color),
-        );
-    }
-    button.response.widget_info(|| {
+fn icon_button(ui: &mut Ui, icon: ActionIcon, label: &str) -> egui::Response {
+    let response = ui.add(
+        Button::new(icon.text())
+            .frame_when_inactive(false)
+            .min_size(Vec2::splat(36.0)),
+    );
+    response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
-    button.response.on_hover_text(label).clicked()
+    response.on_hover_text(label)
 }
 
-fn copy_code_button(ui: &mut Ui, label: &str) -> bool {
-    let glyph = egui::Id::new("copy-code-icon");
+fn action_button(ui: &mut Ui, icon: ActionIcon, label: &str) -> egui::Response {
+    let response = ui.add(Button::new((icon.text(), RichText::new(label).size(14.0))));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    response
+}
+
+fn copy_code_button(ui: &mut Ui, label: &str, copied: bool) -> bool {
     let color = primary_text_color(ui);
+    let colors = Palette::current(ui.ctx()).colors(ui.visuals().dark_mode);
+    let active = ui.ctx().animate_bool(ui.id().with("copy-success"), copied);
+    let fill = colors.accent.lerp_to_gamma(colors.secondary, active);
+    let icon = if copied {
+        ActionIcon::Check
+    } else {
+        ActionIcon::Copy
+    };
     let button = Button::new((
-        egui::Atom::custom(glyph, [16.0, 16.0]),
-        RichText::new(label).color(color).strong(),
+        icon.text().color(color),
+        RichText::new(label).color(color).font(semibold(14.0)),
     ))
-    .fill(window::accent(ui.visuals().dark_mode))
-    .corner_radius(8)
-    .atom_ui(ui);
-    if let Some(rect) = button.rect(glyph) {
-        ActionIcon::Copy.paint(
-            ui.painter(),
-            rect.center(),
-            egui::Stroke::new(1.5_f32, color),
-        );
-    }
-    button.response.clicked()
+    .fill(fill)
+    .stroke(egui::Stroke::NONE)
+    .corner_radius(10);
+    let response = ui.add_sized([ui.available_width(), 44.0], button);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    response.clicked()
 }
 
+#[derive(Clone, Copy)]
 enum VaultMenuAction {
-    Open,
     Create,
+    Open,
     Backup,
+    About,
 }
 
-impl VaultMenuAction {
-    fn button(self, ui: &mut Ui, locale: Locale) -> bool {
-        let (key, icon) = match self {
-            Self::Open => ("open_file", ActionIcon::Folder),
-            Self::Create => ("create_vault_menu", ActionIcon::Add),
-            Self::Backup => ("save_backup", ActionIcon::Download),
-        };
-        let glyph = egui::Id::new("vault-action-icon");
-        let button = Button::new((egui::Atom::custom(glyph, [16.0, 16.0]), locale.text(key)))
-            .frame_when_inactive(false)
-            .atom_ui(ui);
-        if let Some(rect) = button.rect(glyph) {
-            icon.accent(ui, rect.center());
-        }
-        button.response.clicked()
+fn vault_items(locale: Locale, unlocked: bool) -> Vec<Item<'static, VaultMenuAction>> {
+    let mut items = vec![
+        Item::new(
+            VaultMenuAction::Create,
+            ActionIcon::Add,
+            locale.text("create_vault"),
+        ),
+        Item::new(
+            VaultMenuAction::Open,
+            ActionIcon::Folder,
+            locale.text(if unlocked {
+                "open_another"
+            } else {
+                "open_vault"
+            }),
+        ),
+    ];
+    if unlocked {
+        items.push(Item::new(
+            VaultMenuAction::Backup,
+            ActionIcon::Download,
+            locale.text("save_backup_title"),
+        ));
     }
-}
-
-fn checkbox(ui: &mut Ui, checked: &mut bool, label: Option<&str>, enabled: bool) -> egui::Response {
-    ui.scope(|ui| {
-        let spacing = ui.spacing_mut();
-        spacing.icon_width = 22.0;
-        spacing.icon_width_inner = 12.0;
-
-        let visuals = ui.visuals_mut();
-        let border = egui::Stroke::new(1.0_f32, visuals.weak_text_color());
-        let highlight = visuals.selection.bg_fill;
-        let widgets = &mut visuals.widgets;
-        widgets.noninteractive.bg_stroke = border;
-        widgets.inactive.bg_stroke = border;
-        widgets.hovered.bg_fill = highlight;
-        widgets.active.bg_fill = highlight;
-        for state in [
-            &mut widgets.noninteractive,
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-        ] {
-            state.corner_radius = CornerRadius::same(4);
-            state.fg_stroke.width = 2.0;
-        }
-
-        let widget = match label {
-            Some(label) => egui::Checkbox::new(checked, label),
-            None => egui::Checkbox::without_text(checked),
-        };
-        ui.add_enabled(enabled, widget)
-    })
-    .inner
+    items.push(
+        Item::new(
+            VaultMenuAction::About,
+            ActionIcon::Info,
+            locale.text("about"),
+        )
+        .group(),
+    );
+    items
 }
 
 fn heading(ui: &mut Ui, value: &str) {
-    ui.label(RichText::new(value).size(28.0).strong());
+    ui.label(RichText::new(value).font(semibold(22.0)));
 }
 
 fn caption(ui: &mut Ui, value: impl Into<String>) {
-    ui.label(RichText::new(value.into()).weak());
+    ui.label(RichText::new(value.into()).size(13.5).weak());
 }
 
 fn request_timed_repaint(ui: &Ui, delay: Duration) {
@@ -416,30 +290,199 @@ fn busy_spinner(ui: &mut Ui) -> egui::Response {
     response
 }
 
-fn about_content(ui: &mut Ui, locale: Locale) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 52.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            window::app_mark(ui, 52.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                heading(ui, "TockPaste");
-                caption(
-                    ui,
-                    Message::new("version")
-                        .with("version", env!("CARGO_PKG_VERSION"))
-                        .render(locale),
-                );
-            });
-        },
+fn surface_for_about(ctx: &egui::Context) -> Frame {
+    Frame::new()
+        .fill(ctx.style().visuals.window_fill)
+        .corner_radius(window::PANEL_RADIUS)
+        .outer_margin(Margin {
+            left: 9,
+            right: 9,
+            top: 0,
+            bottom: 9,
+        })
+        .inner_margin(Margin::symmetric(24, 16))
+}
+
+fn disclosure(ui: &mut Ui, label: &str, open: bool) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), open, label)
+    });
+    let state = ui.style().interact(&response);
+    let fill = if open {
+        ui.visuals().selection.bg_fill
+    } else {
+        state.weak_bg_fill
+    };
+    ui.painter().rect(
+        rect,
+        window::PANEL_RADIUS,
+        fill,
+        state.bg_stroke,
+        egui::StrokeKind::Inside,
     );
-    ui.separator();
-    ui.label(locale.text("about_description"));
+    let color = ui.visuals().text_color();
+    let text =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(14.0), color);
+    let left = rect.center().x - (text.size().x + 23.0) * 0.5;
+    let c = egui::pos2(left + 8.0, rect.center().y);
+    let dy = if open { -2.0 } else { 2.0 };
+    ui.painter().line(
+        vec![
+            c + egui::vec2(-4.0, -dy),
+            c + egui::vec2(0.0, dy),
+            c + egui::vec2(4.0, -dy),
+        ],
+        egui::Stroke::new(1.4_f32, color),
+    );
+    ui.painter().galley(
+        egui::pos2(left + 23.0, c.y - text.size().y * 0.5),
+        text,
+        color,
+    );
+    response.clicked()
+}
+
+fn about_content(ui: &mut Ui, locale: Locale, licenses: &mut Licenses) {
+    ui.set_min_width(ui.available_width());
+    if licenses.open {
+        licenses.show(ui, locale);
+        return;
+    }
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        window::app_mark(ui, 56.0);
+        heading(ui, "TockPaste");
+        caption(
+            ui,
+            Message::new("version")
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .render(locale),
+        );
+        ui.label(locale.text("about_description"));
+    });
+    if disclosure(ui, locale.text("licenses"), false) {
+        licenses.open = true;
+    }
+}
+
+const RECORD_WIDTH: f32 = 508.0;
+const CAMERA_WIDTH: f32 = RECORD_WIDTH - 2.0 * (9.0 + 9.0);
+
+fn record_dialog_size(draft: &RecordDraft) -> [f32; 2] {
+    let height = if draft.preview.is_some() {
+        if draft.advanced { 504.0 } else { 380.0 }
+    } else {
+        match draft.source {
+            ImportSource::Manual => {
+                if draft.advanced {
+                    636.0
+                } else {
+                    516.0
+                }
+            }
+            ImportSource::Link => 282.0,
+            ImportSource::Qr => {
+                if let Some(camera) = &draft.qr.camera {
+                    let aspect = camera.preview.as_ref().map_or(9.0 / 16.0, |texture| {
+                        let size = texture.size_vec2();
+                        size.y / size.x
+                    });
+                    let controls = if camera.devices.len() > 1 { 48.0 } else { 0.0 };
+                    let details = if draft.qr.has_results() || !draft.qr.errors.is_empty() {
+                        128.0
+                    } else {
+                        0.0
+                    };
+                    278.0 + controls + details + (CAMERA_WIDTH * aspect).ceil()
+                } else if draft.qr.has_results() {
+                    592.0
+                } else {
+                    522.0
+                }
+            }
+        }
+    };
+    [RECORD_WIDTH, height]
+}
+
+fn dialog_body_panel(ctx: &egui::Context, dialog: &Dialog) -> Frame {
+    let panel = dialog_panel(ctx, false);
+    match dialog {
+        Dialog::Password { .. } => panel.inner_margin(Margin::symmetric(20, 14)),
+        Dialog::Record(draft) if draft.preview.is_none() => match draft.source {
+            ImportSource::Link => panel.inner_margin(Margin {
+                left: 24,
+                right: 24,
+                top: 16,
+                bottom: 9,
+            }),
+            ImportSource::Qr if draft.qr.camera.is_some() => {
+                panel.inner_margin(Margin::symmetric(9, 16))
+            }
+            ImportSource::Qr | ImportSource::Manual => {
+                panel.inner_margin(Margin::symmetric(24, 16))
+            }
+        },
+        _ => panel,
+    }
+}
+
+fn dialog_panel(ctx: &egui::Context, footer: bool) -> Frame {
+    let edge = if footer { 0 } else { window::PANEL_RADIUS };
+    let bottom = if footer { window::PANEL_RADIUS } else { 0 };
+    Frame::new()
+        .fill(ctx.style().visuals.window_fill)
+        .corner_radius(CornerRadius {
+            nw: edge,
+            ne: edge,
+            sw: bottom,
+            se: bottom,
+        })
+        .inner_margin(Margin::symmetric(24, if footer { 18 } else { 21 }))
+        .outer_margin(Margin {
+            left: 9,
+            right: 9,
+            top: 0,
+            bottom: if footer { 9 } else { 0 },
+        })
 }
 
 fn error(ui: &mut Ui, value: &Message, locale: Locale) {
     ui.colored_label(ui.visuals().error_fg_color, value.render(locale).as_ref());
+}
+
+fn camera_connecting(ui: &mut Ui, height: f32, locale: Locale) {
+    let (preview, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(preview, window::PANEL_RADIUS, ui.visuals().extreme_bg_color);
+    let spinner = 24.0_f32.min(height);
+    let gap = 10.0;
+    let label = ui.painter().layout(
+        locale.text("camera_connecting").to_owned(),
+        egui::FontId::proportional(13.5),
+        ui.visuals().weak_text_color(),
+        (preview.width() - spinner - gap).max(0.0),
+    );
+    let size = egui::vec2(spinner + gap + label.size().x, spinner.max(label.size().y));
+    let row = egui::Rect::from_center_size(preview.center(), size);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.shrink_clip_rect(preview);
+            ui.spacing_mut().interact_size.y = spinner;
+            ui.spacing_mut().item_spacing.x = gap;
+            busy_spinner(ui);
+            ui.label(label);
+        },
+    );
 }
 
 fn qr_preview(ui: &mut Ui, qr: &QrImport, texture: Option<&egui::TextureHandle>, locale: Locale) {
@@ -464,18 +507,29 @@ fn qr_preview(ui: &mut Ui, qr: &QrImport, texture: Option<&egui::TextureHandle>,
     }
 
     let has_details = qr.has_results() || qr.errors.len() > 1;
-    if let Some(texture) = texture {
-        caption(ui, locale.text("qr_hold_still"));
+    let connecting = qr
+        .camera
+        .as_ref()
+        .is_some_and(|camera| camera.error.is_none() && camera.preview.is_none());
+    if texture.is_some() || connecting {
         let height = ui.available_height();
         let reserved = if has_details {
-            (height * 0.3).min(100.0)
+            (height * 0.3).min(100.0) + ui.spacing().item_spacing.y
         } else {
             0.0
         };
-        let height = (height - reserved - ui.spacing().item_spacing.y).clamp(0.0, 300.0);
-        if height > 0.0 {
-            let bounds = egui::vec2(ui.available_width(), height);
-            ui.vertical_centered(|ui| ui.add(egui::Image::from_texture(texture).max_size(bounds)));
+        let available = (height - reserved).max(0.0);
+        if let Some(texture) = texture {
+            let source = texture.size_vec2();
+            let scale = (ui.available_width() / source.x).min(available / source.y);
+            if scale > 0.0 {
+                let size = source * scale;
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Image::from_texture(texture).fit_to_exact_size(size))
+                });
+            }
+        } else if available > 0.0 {
+            camera_connecting(ui, available, locale);
         }
     }
     if !has_details {
@@ -539,9 +593,8 @@ fn otp_parameters(
 
 fn surface(ui: &Ui) -> Frame {
     Frame::new()
-        .fill(window::header_fill(ui.visuals().dark_mode))
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(CornerRadius::same(12))
+        .fill(ui.visuals().window_fill)
+        .corner_radius(CornerRadius::same(window::PANEL_RADIUS))
         .inner_margin(Margin::same(INSET))
 }
 
@@ -553,41 +606,64 @@ fn input_field(value: &mut String) -> TextEdit<'_> {
 }
 
 fn quick_search(ui: &mut Ui, query: &mut String, locale: Locale) -> egui::Response {
+    let response = search_field(ui, query, locale.text("search_short"), QUICK_SEARCH_HEIGHT);
+    let center = egui::pos2(response.rect.right() - 28.0, response.rect.center().y);
+    keycap(ui, center, "Esc");
+    response
+}
+
+fn search_field(ui: &mut Ui, query: &mut String, hint: &str, height: f32) -> egui::Response {
     ui.scope(|ui| {
         let visuals = ui.visuals_mut();
         let muted = visuals.weak_text_color();
         let border = visuals.widgets.noninteractive.bg_stroke.color;
-        let focus_border = border.lerp_to_gamma(muted, 0.30);
-        let fill = window::header_fill(visuals.dark_mode);
+        let focus_border = border.lerp_to_gamma(visuals.selection.stroke.color, 0.45);
+        let fill = visuals.window_fill;
         visuals.selection.stroke.color = focus_border;
         visuals.widgets.hovered.bg_stroke.color = focus_border;
         visuals.widgets.active.bg_stroke.color = focus_border;
         let response = ui.add(
             TextEdit::singleline(query)
                 .vertical_align(Align::Center)
-                .hint_text(RichText::new(locale.text("quick_search")).color(muted))
+                .hint_text(RichText::new(hint).color(muted))
                 .background_color(fill)
                 .margin(Margin {
-                    left: 34,
+                    left: 38,
+                    right: if height == QUICK_SEARCH_HEIGHT {
+                        54
+                    } else {
+                        FIELD_PADDING
+                    },
                     ..Margin::symmetric(FIELD_PADDING, 7)
                 })
-                .min_size(egui::vec2(0.0, QUICK_SEARCH_HEIGHT))
+                .min_size(egui::vec2(0.0, height))
                 .desired_width(f32::INFINITY),
         );
-        let center = egui::pos2(response.rect.left() + 16.0, response.rect.center().y - 1.0);
-        let stroke = egui::Stroke::new(1.4_f32, muted);
-        ui.painter().circle_stroke(center, 4.5, stroke);
-        ui.painter().line_segment(
-            [center + Vec2::splat(3.2), center + Vec2::splat(6.3)],
-            stroke,
-        );
+        let center = egui::pos2(response.rect.left() + 17.0, response.rect.center().y);
+        ActionIcon::Search.paint(ui.painter(), center, 16.0, muted);
         response
     })
     .inner
 }
 
-fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> (egui::Response, egui::Response) {
-    let footer = Frame::new()
+fn keycap(ui: &Ui, center: egui::Pos2, label: &str) {
+    let font = egui::FontId::proportional(12.0);
+    let color = ui.visuals().weak_text_color();
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let rect =
+        egui::Rect::from_center_size(center, egui::vec2((text.size().x + 12.0).max(22.0), 22.0));
+    ui.painter().rect(
+        rect,
+        5,
+        ui.visuals().window_fill,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(center - text.size() / 2.0, text, color);
+}
+
+fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> egui::Response {
+    Frame::new()
         .inner_margin(Margin {
             top: QUICK_FOOTER_TOP_PADDING,
             ..Margin::ZERO
@@ -595,106 +671,39 @@ fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> (egui::Respons
         .show(ui, |ui| {
             ui.spacing_mut().interact_size.y =
                 QUICK_FOOTER_HEIGHT - f32::from(QUICK_FOOTER_TOP_PADDING);
+            ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
             ui.horizontal(|ui| {
-                if ui.available_width() >= 350.0 {
+                if ui.available_width() >= 360.0 {
                     let (arrows, _) =
-                        ui.allocate_exact_size(egui::vec2(20.0, 14.0), egui::Sense::hover());
-                    let stroke = egui::Stroke::new(1.2_f32, ui.visuals().weak_text_color());
-                    for (x, y) in [(-5.0, 2.0), (5.0, -2.0)] {
-                        let center = arrows.center() + egui::vec2(x, 0.0);
-                        ui.painter().add(egui::Shape::line(
-                            vec![
-                                center + egui::vec2(-3.0, y),
-                                center - egui::vec2(0.0, y),
-                                center + egui::vec2(3.0, y),
-                            ],
-                            stroke,
-                        ));
-                    }
-                    ui.label(RichText::new(locale.text("quick_select")).size(12.0).weak());
+                        ui.allocate_exact_size(egui::vec2(54.0, 24.0), egui::Sense::hover());
+                    keycap(ui, arrows.center() - egui::vec2(14.0, 0.0), "↑");
+                    keycap(ui, arrows.center() + egui::vec2(14.0, 0.0), "↓");
+                    caption(ui, locale.text("quick_select"));
+                    ui.add_space(12.0);
                 }
+                ui.add_enabled_ui(can_copy, |ui| {
+                    let (enter, _) =
+                        ui.allocate_exact_size(egui::vec2(44.0, 24.0), egui::Sense::hover());
+                    keycap(ui, enter.center(), "Enter");
+                    caption(ui, locale.text("copy_code"));
+                });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 16.0;
-                    let close = quick_action(ui, QuickAction::Close, locale);
-                    let copy = ui
-                        .add_enabled_ui(can_copy, |ui| quick_action(ui, QuickAction::Copy, locale))
-                        .inner;
-                    (copy, close)
+                    icon_button(ui, ActionIcon::Settings, locale.text("settings"))
                 })
                 .inner
             })
             .inner
-        });
-    ui.painter().hline(
-        footer.response.rect.x_range(),
-        footer.response.rect.top(),
-        ui.visuals().widgets.noninteractive.bg_stroke,
-    );
-    footer.inner
-}
-
-enum QuickAction {
-    Copy,
-    Close,
-}
-
-fn quick_action(ui: &mut Ui, action: QuickAction, locale: Locale) -> egui::Response {
-    let (label, key) = match action {
-        QuickAction::Copy => (locale.text("copy_code"), "Enter"),
-        QuickAction::Close => (locale.text("close"), "Esc"),
-    };
-    let icon_id = egui::Id::new("action-icon");
-    let key_id = egui::Id::new("action-key");
-    let key = ui.painter().layout_no_wrap(
-        key.to_owned(),
-        egui::FontId::monospace(11.0),
-        Color32::PLACEHOLDER,
-    );
-    let action_layout = Button::new((
-        egui::Atom::custom(icon_id, Vec2::splat(14.0)),
-        RichText::new(label).size(13.0),
-        egui::Atom::custom(key_id, egui::vec2(key.size().x + 10.0, 17.0)),
-    ))
-    .frame(false)
-    .atom_ui(ui);
-    let visuals = ui.visuals();
-    let color = if action_layout.response.hovered() || action_layout.response.has_focus() {
-        window::accent(visuals.dark_mode)
-    } else {
-        visuals.weak_text_color()
-    };
-    let painter = ui.painter();
-    if let Some(icon) = action_layout.rect(icon_id) {
-        let center = icon.center();
-        let stroke = egui::Stroke::new(1.2_f32, color);
-        match action {
-            QuickAction::Copy => ActionIcon::Copy.paint(painter, center, stroke),
-            QuickAction::Close => {
-                painter.line_segment(
-                    [center - Vec2::splat(3.5), center + Vec2::splat(3.5)],
-                    stroke,
-                );
-                let diagonal = egui::vec2(3.5, -3.5);
-                painter.line_segment([center - diagonal, center + diagonal], stroke);
-            }
-        }
-    }
-    if let Some(keycap) = action_layout.rect(key_id) {
-        let fill = if visuals.dark_mode {
-            visuals.extreme_bg_color
-        } else {
-            window::header_fill(false)
-        };
-        painter.rect_filled(keycap, 4, fill);
-        painter.galley(keycap.center() - key.size() / 2.0, key, color);
-    }
-    action_layout
-        .response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        })
+        .inner
 }
 
 #[cfg(not(windows))]
-pub fn show_copy_toast(ctx: &egui::Context, frame: &mut window::NativeFrame, locale: Locale) {
+pub fn show_copy_toast(
+    ctx: &egui::Context,
+    frame: &mut window::NativeFrame,
+    locale: Locale,
+    transparency: u8,
+) {
     let label = locale.text("code_copied");
     let label_width = ctx.fonts_mut(|fonts| {
         fonts
@@ -712,14 +721,20 @@ pub fn show_copy_toast(ctx: &egui::Context, frame: &mut window::NativeFrame, loc
             .align_size_within_rect(size, ctx.content_rect())
             .translate(egui::vec2(
                 -f32::from(window::GUTTER),
-                -STATUS_HEIGHT - 12.0,
+                -f32::from(window::GUTTER),
             ));
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("copy-toast"));
-        paint_copy_toast(&ctx.layer_painter(layer), &ctx.style().visuals, rect, label);
+        paint_copy_toast(
+            &ctx.layer_painter(layer),
+            &ctx.style().visuals,
+            rect,
+            label,
+            transparency,
+        );
         return;
     }
     let title = format!("TockPaste · {label}");
-    let viewport = window::viewport(&title)
+    let viewport = window::viewport(&title, Palette::current(ctx))
         .with_inner_size(size)
         .with_resizable(false)
         .with_taskbar(false)
@@ -741,7 +756,13 @@ pub fn show_copy_toast(ctx: &egui::Context, frame: &mut window::NativeFrame, loc
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ctx, |ui| {
-                    paint_copy_toast(ui.painter(), ui.visuals(), ui.max_rect(), label);
+                    paint_copy_toast(
+                        ui.painter(),
+                        ui.visuals(),
+                        ui.max_rect(),
+                        label,
+                        transparency,
+                    );
                 });
             frame.show_toast(ctx);
         },
@@ -754,11 +775,14 @@ fn paint_copy_toast(
     visuals: &egui::Visuals,
     rect: egui::Rect,
     label: &str,
+    transparency: u8,
 ) {
     painter.rect(
         rect.shrink(2.0),
         CornerRadius::same(21),
-        window::header_fill(visuals.dark_mode),
+        visuals
+            .window_fill
+            .gamma_multiply(window::background_opacity(transparency)),
         visuals.widgets.noninteractive.bg_stroke,
         egui::StrokeKind::Inside,
     );
@@ -770,14 +794,17 @@ fn paint_copy_toast(
     );
     let center = rect.center();
     let icon = center - egui::vec2((text.size().x + 8.0) / 2.0, 0.0);
-    painter.circle_filled(icon, 10.0, visuals.selection.bg_fill);
+    let secondary = Palette::current(painter.ctx())
+        .colors(visuals.dark_mode)
+        .secondary;
+    painter.circle_filled(icon, 10.0, secondary.gamma_multiply(0.15));
     painter.add(egui::Shape::line(
         vec![
             icon + egui::vec2(-4.0, 0.0),
             icon + egui::vec2(-1.0, 3.0),
             icon + egui::vec2(4.0, -3.0),
         ],
-        egui::Stroke::new(1.5_f32, window::accent(visuals.dark_mode)),
+        egui::Stroke::new(1.5_f32, secondary),
     ));
     painter.galley(
         egui::pos2(icon.x + 18.0, center.y - text.size().y / 2.0),
@@ -791,7 +818,7 @@ fn paint_copy_toast(
 fn embedded_copy_toast_allows_clicks_through() {
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
-    let underneath = egui::Rect::from_min_max(egui::pos2(400.0, 365.0), egui::pos2(630.0, 430.0));
+    let underneath = egui::Rect::from_min_max(egui::pos2(400.0, 405.0), egui::pos2(630.0, 470.0));
     let clicked = std::cell::Cell::new(false);
     let locale = Locale::from_code("en");
     let mut frame = window::NativeFrame::default();
@@ -806,7 +833,7 @@ fn embedded_copy_toast_allows_clicks_through() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     clicked.set(ui.put(underneath, Button::new("Action")).clicked());
                 });
-                show_copy_toast(ctx, &mut frame, locale);
+                show_copy_toast(ctx, &mut frame, locale, 20);
             },
         )
     };
@@ -825,7 +852,7 @@ fn embedded_copy_toast_allows_clicks_through() {
         .unwrap();
     let bounds = egui::Rect::from_min_size(text.pos, text.galley.size());
     assert!(underneath.contains_rect(bounds));
-    assert!(bounds.bottom() < screen.bottom() - STATUS_HEIGHT);
+    assert!(bounds.bottom() < screen.bottom() - f32::from(window::GUTTER));
     let pos = bounds.center();
     let _ = render(vec![egui::Event::PointerMoved(pos)]);
     for pressed in [true, false] {
@@ -844,12 +871,16 @@ fn sensitive_input(
     value: &mut String,
     hint: &str,
     masked: bool,
-    width: f32,
+    right_padding: i8,
 ) -> egui::Response {
     let mut output = input_field(value)
+        .margin(Margin {
+            right: right_padding,
+            ..Margin::symmetric(FIELD_PADDING, 8)
+        })
         .hint_text(hint)
         .password(masked)
-        .desired_width(width)
+        .desired_width(f32::INFINITY)
         .show(ui);
     output.state.clear_undoer();
     output.state.store(ui.ctx(), output.response.id);
@@ -864,34 +895,32 @@ fn password(
     locale: Locale,
 ) -> bool {
     labeled_field(ui, label, |ui| {
-        ui.horizontal(|ui| {
-            let toggle_width = 88.0;
-            let width = (ui.available_width()
-                - toggle_width
-                - ui.spacing().item_spacing.x
-                - 2.0 * f32::from(FIELD_PADDING))
-            .max(0.0);
-            let response = sensitive_input(ui, &mut field.value, "", !field.reveal, width);
-            if std::mem::take(focus) {
-                response.request_focus();
-            }
-            let entered =
-                response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-            let toggle = if field.reveal {
-                locale.text("hide_password")
-            } else {
-                locale.text("show_password")
-            };
-            if ui
-                .add_sized([toggle_width, CONTROL_HEIGHT], Button::new(toggle))
-                .clicked()
-            {
-                field.reveal = !field.reveal;
-                response.request_focus();
-            }
-            entered
-        })
-        .inner
+        let response = sensitive_input(ui, &mut field.value, "", !field.reveal, 42);
+        if std::mem::take(focus) {
+            response.request_focus();
+        }
+        let entered =
+            response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let (icon, hint) = if field.reveal {
+            (ActionIcon::EyeOff, locale.text("hide_password"))
+        } else {
+            (ActionIcon::Eye, locale.text("show_password"))
+        };
+        let center = egui::pos2(response.rect.right() - 21.0, response.rect.center().y);
+        let toggle = ui.place(
+            egui::Rect::from_center_size(center, Vec2::splat(32.0)),
+            Button::new(icon.text().color(ui.visuals().weak_text_color()))
+                .frame(false)
+                .min_size(Vec2::splat(32.0)),
+        );
+        toggle.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint)
+        });
+        if toggle.on_hover_text(hint).clicked() {
+            field.reveal = !field.reveal;
+            response.request_focus();
+        }
+        entered
     })
 }
 
@@ -905,7 +934,7 @@ struct RowStyle {
     lifted: bool,
 }
 
-const GRIP_WIDTH: f32 = 34.0;
+const GRIP_WIDTH: f32 = 26.0;
 const COUNTDOWN_WIDTH: f32 = 60.0;
 
 #[derive(Clone, Copy)]
@@ -986,7 +1015,7 @@ fn paint_record_row(
         return;
     }
     let painter = ui.painter();
-    let accent = window::accent(ui.visuals().dark_mode);
+    let accent = ui.visuals().selection.stroke.color;
     if style.lifted {
         painter.rect_filled(
             rect.translate(egui::vec2(0.0, 3.0)),
@@ -995,9 +1024,15 @@ fn paint_record_row(
         );
     }
     if style.selected || style.lifted {
-        painter.rect_filled(rect, 8, ui.visuals().selection.bg_fill);
+        painter.rect_filled(rect, 11, ui.visuals().selection.bg_fill);
+        painter.rect_stroke(
+            rect,
+            11,
+            egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.18)),
+            egui::StrokeKind::Inside,
+        );
     } else if style.hovered || style.grip_hovered {
-        painter.rect_filled(rect, 8, window::header_fill(ui.visuals().dark_mode));
+        painter.rect_filled(rect, 11, ui.visuals().window_fill);
     }
     if style.selected {
         painter.rect_filled(
@@ -1018,12 +1053,40 @@ fn paint_record_row(
         );
     }
     let badge = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 26.0, rect.center().y),
-        Vec2::splat(32.0),
+        egui::pos2(rect.left() + 30.0, rect.center().y),
+        Vec2::splat(36.0),
     );
-    record_mark(painter, badge, record, accent);
-    let grip_width = if style.grip { GRIP_WIDTH } else { 0.0 };
-    let mut text_right = rect.right() - grip_width - 8.0;
+    record_mark(ui, badge, record);
+    // Keep the text and countdown stationary as the reorder handle appears.
+    let quick_selected = style.selected && ui.ctx().viewport_id() == quick_id();
+    if quick_selected {
+        let c = egui::pos2(rect.right() - 19.0, rect.center().y);
+        let stroke = egui::Stroke::new(1.45_f32, ui.visuals().text_color());
+        ui.painter().line(
+            vec![
+                c + egui::vec2(5.0, -5.0),
+                c + egui::vec2(5.0, 2.0),
+                c + egui::vec2(-5.0, 2.0),
+            ],
+            stroke,
+        );
+        ui.painter().line(
+            vec![
+                c + egui::vec2(-1.0, -2.0),
+                c + egui::vec2(-5.0, 2.0),
+                c + egui::vec2(-1.0, 6.0),
+            ],
+            stroke,
+        );
+    }
+    let mut text_right = rect.right()
+        - if quick_selected {
+            36.0
+        } else if style.grip {
+            GRIP_WIDTH
+        } else {
+            8.0
+        };
     if let Some(seconds) = clock.remaining(record) {
         let countdown = egui::Rect::from_center_size(
             egui::pos2(text_right - COUNTDOWN_WIDTH * 0.5, rect.center().y),
@@ -1035,29 +1098,34 @@ fn paint_record_row(
             seconds,
             record.parameters().period,
             clock.locale,
-            accent,
         );
         text_right = countdown.left() - 8.0;
     }
-    let text_width = (text_right - rect.left() - 52.0).max(0.0);
-    for (text, size, offset, color) in [
-        (record.display_name(), 15.0, 7.0, ui.visuals().text_color()),
-        (record.account(), 13.0, 28.0, ui.visuals().weak_text_color()),
+    let text_width = (text_right - rect.left() - 60.0).max(0.0);
+    for (text, font, offset, color) in [
+        (
+            record.display_name(),
+            semibold(14.0),
+            8.0,
+            ui.visuals().text_color(),
+        ),
+        (
+            record.account(),
+            egui::FontId::proportional(13.0),
+            30.0,
+            ui.visuals().weak_text_color(),
+        ),
     ] {
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            text.into(),
-            egui::FontId::proportional(size),
-            color,
-        );
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
         job.wrap.max_width = text_width;
         job.wrap.max_rows = 1;
         painter.galley(
-            rect.left_top() + egui::vec2(52.0, offset),
+            rect.left_top() + egui::vec2(60.0, offset),
             painter.layout_job(job),
             color,
         );
     }
-    if style.grip {
+    if style.grip && (style.hovered || style.grip_hovered || style.lifted || style.focused) {
         let center = grip_rect(rect).center();
         let color = if style.grip_hovered || style.lifted {
             accent
@@ -1078,30 +1146,53 @@ fn paint_countdown(
     seconds: u64,
     period: u64,
     locale: Locale,
-    accent: Color32,
 ) {
-    painter.rect_filled(rect, 12, accent.gamma_multiply(0.10));
-    let center = egui::pos2(rect.left() + 12.0, rect.center().y);
-    let radius = 4.5;
-    let width = 1.5_f32;
+    let style = painter.ctx().style();
+    let accent = if seconds <= 3 {
+        style.visuals.error_fg_color
+    } else {
+        Palette::current(painter.ctx())
+            .colors(style.visuals.dark_mode)
+            .secondary
+    };
+    let label = format!("{seconds}{}", locale.text("seconds_suffix").trim());
+    let font = egui::FontId::proportional(13.0);
+    let text_color = if seconds <= 3 {
+        accent
+    } else {
+        style.visuals.weak_text_color()
+    };
+    let text = painter.layout_no_wrap(label, font, text_color);
+    let pos = egui::pos2(
+        rect.right() - 3.0 - text.size().x,
+        rect.center().y - text.size().y / 2.0,
+    );
+    let center = egui::pos2(pos.x - 13.0, rect.center().y);
+    let radius = 6.0;
+    let width = 2.0_f32;
     painter.circle_stroke(
         center,
         radius,
         egui::Stroke::new(width, accent.gamma_multiply(0.25)),
     );
-    let sweep = TAU * seconds as f32 / period as f32;
+    let fraction = seconds as f32 / period as f32;
+    let sweep = TAU
+        * painter.ctx().animate_value_with_time(
+            egui::Id::new(("period-ring", period)),
+            fraction,
+            if seconds == period {
+                0.0
+            } else {
+                style.animation_time
+            },
+        );
+
     let steps = ((sweep / TAU * 24.0).ceil() as usize).max(1);
     let points = (0..=steps)
         .map(|step| center + Vec2::angled(sweep * step as f32 / steps as f32 - FRAC_PI_2) * radius)
         .collect();
     painter.line(points, egui::Stroke::new(width, accent));
-    painter.text(
-        egui::pos2(rect.right() - 8.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        format!("{seconds}{}", locale.text("seconds_suffix").trim()),
-        egui::FontId::monospace(13.0),
-        accent,
-    );
+    painter.galley(pos, text, text_color);
 }
 
 fn grip_rect(rect: egui::Rect) -> egui::Rect {
@@ -1193,10 +1284,12 @@ struct ManualRow {
     grab_y: f32,
 }
 
+#[derive(Clone, Copy)]
 enum RecordAction {
     Copy,
     Edit,
     Remove,
+    Add,
     Move { from: usize, to: usize },
 }
 
@@ -1256,7 +1349,7 @@ fn manual_records(
     });
 
     if let Some((_, target, true, _, _)) = drag {
-        let accent = window::accent(ui.visuals().dark_mode);
+        let accent = ui.visuals().selection.stroke.color;
         ui.painter()
             .rect_filled(layout.rect(target), 8, accent.gamma_multiply(0.08));
     }
@@ -1348,6 +1441,18 @@ fn scroll_drag_near_edge(ui: &Ui, content: egui::Rect, visible: egui::Rect, curs
     }
 }
 
+fn record_columns(ui: &mut Ui, contents: impl FnOnce(&mut [Ui; 2])) {
+    let (bounds, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+    let split = bounds.left() + ((bounds.width() - 12.0) * 0.45).round();
+    let mut list = bounds;
+    list.max.x = split;
+    let mut detail = bounds;
+    detail.min.x = split + 12.0;
+    let mut columns =
+        [list, detail].map(|rect| ui.new_child(egui::UiBuilder::new().max_rect(rect)));
+    contents(&mut columns);
+}
+
 fn record_scroll_area() -> ScrollArea {
     // Autoscroll supplies a frame-by-frame delta, with no pending target after a drop.
     ScrollArea::vertical()
@@ -1356,21 +1461,173 @@ fn record_scroll_area() -> ScrollArea {
         .animated(false)
 }
 
-fn record_mark(painter: &egui::Painter, rect: egui::Rect, record: &Record, accent: Color32) {
-    painter.rect_filled(rect, 8, accent.gamma_multiply(0.15));
-    let initial: String = record
-        .service()
-        .chars()
-        .take(1)
-        .flat_map(char::to_uppercase)
-        .collect();
+fn record_mark(ui: &Ui, rect: egui::Rect, record: &Record) {
+    let dark = ui.visuals().dark_mode;
+    let service = record.service().trim();
+    let (label, slot) = match service.to_ascii_lowercase().as_str() {
+        "google" => ("G".into(), 0),
+        "github" => ("GH".into(), 1),
+        "microsoft" => ("M".into(), 2),
+        "proton" | "proton mail" => ("P".into(), 3),
+        "openai" => ("AI".into(), 4),
+        _ => {
+            let hash = service
+                .bytes()
+                .fold(0usize, |n, b| n.wrapping_mul(31).wrapping_add(b.into()));
+            let label: String = service
+                .chars()
+                .take(1)
+                .flat_map(char::to_uppercase)
+                .take(2)
+                .collect();
+            (label, hash % 5)
+        }
+    };
+    let palette = Palette::current(ui.ctx());
+    let ink = match slot {
+        0 => palette.colors(dark).secondary,
+        1 => ui.visuals().text_color(),
+        2 => ui.visuals().selection.stroke.color,
+        _ if palette == Palette::Graphite => ui.visuals().weak_text_color(),
+        3 if dark => Color32::from_rgb(241, 170, 185),
+        3 => Color32::from_rgb(143, 57, 83),
+        _ if dark => Color32::from_rgb(174, 211, 165),
+        _ => Color32::from_rgb(61, 102, 57),
+    };
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        rect.width() * 0.30,
+        ui.visuals().window_fill.lerp_to_gamma(ink, 0.11),
+    );
+    let size = rect.width()
+        * if label.chars().count() > 1 {
+            0.38
+        } else {
+            0.48
+        };
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        initial,
-        egui::FontId::proportional(rect.width() * 0.44),
-        accent,
+        label,
+        semibold(size),
+        ink,
     );
+}
+
+fn record_detail(
+    ui: &mut Ui,
+    record: &Record,
+    clock: RecordClock,
+    copied: bool,
+) -> Option<RecordAction> {
+    let mut action: Option<RecordAction> = None;
+    let locale = clock.locale;
+    let settings = record.parameters();
+    let compact = ui.ctx().content_rect().height() < 550.0;
+    ui.spacing_mut().item_spacing = egui::vec2(6.0, if compact { 4.0 } else { 9.0 });
+    ui.spacing_mut().button_padding = egui::vec2(8.0, 6.0);
+    ui.horizontal(|ui| {
+        caption(ui, locale.text("record_details"));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let more = icon_button(ui, ActionIcon::More, locale.text("more_actions"));
+            let items = [
+                Item::new(
+                    RecordAction::Copy,
+                    ActionIcon::Copy,
+                    locale.text("copy_code"),
+                ),
+                Item::new(
+                    RecordAction::Edit,
+                    ActionIcon::Edit,
+                    locale.text("edit_entry"),
+                ),
+                Item::new(
+                    RecordAction::Remove,
+                    ActionIcon::Delete,
+                    locale.text("delete"),
+                )
+                .group()
+                .destructive(),
+            ];
+            action = menu::popup(ui, &more, &items, egui::RectAlign::BOTTOM_END, 202.0);
+            if icon_button(ui, ActionIcon::Edit, locale.text("edit_record")).clicked() {
+                action = Some(RecordAction::Edit);
+            }
+        });
+    });
+    ui.vertical_centered(|ui| {
+        let (mark, _) = ui.allocate_exact_size(
+            Vec2::splat(if compact { 44.0 } else { 60.0 }),
+            egui::Sense::hover(),
+        );
+        record_mark(ui, mark, record);
+        heading(ui, record.display_name());
+        caption(ui, record.account());
+        if record.display_name() != record.service() {
+            caption(
+                ui,
+                Message::new("record_service")
+                    .with("service", record.service())
+                    .render(locale),
+            );
+        }
+    });
+    if !compact {
+        ui.add_space(6.0);
+    }
+    // Only the length is shown. Code generation stays in the copy path.
+    let (mask, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(mask, 10, ui.visuals().extreme_bg_color);
+    for i in 0..settings.digits {
+        let x = 20.0 + f32::from(i) * 15.0 + if i >= settings.digits / 2 { 10.0 } else { 0.0 };
+        ui.painter().circle_filled(
+            egui::pos2(mask.left() + x, mask.center().y),
+            4.3,
+            ui.visuals().selection.stroke.color,
+        );
+    }
+    if let Some(seconds) = clock.remaining(record) {
+        let countdown = egui::Rect::from_center_size(
+            egui::pos2(mask.right() - 12.0 - COUNTDOWN_WIDTH * 0.5, mask.center().y),
+            egui::vec2(COUNTDOWN_WIDTH, 24.0),
+        );
+        paint_countdown(ui.painter(), countdown, seconds, settings.period, locale);
+    }
+    if copy_code_button(
+        ui,
+        locale.text(if copied { "code_copied" } else { "copy_code" }),
+        copied,
+    ) {
+        action = Some(RecordAction::Copy);
+    }
+    if !compact {
+        ui.add_space(6.0);
+    }
+    let digits = Message::new("otp_digits")
+        .with("digits", settings.digits)
+        .render(locale);
+    let parameters = format!(
+        "{digits} · {}{}",
+        settings.period,
+        locale.text("seconds_suffix")
+    );
+    for (key, value) in [
+        ("record_type", "TOTP"),
+        ("algorithm", settings.algorithm.label()),
+        ("parameters", &parameters),
+    ] {
+        ui.spacing_mut().interact_size.y = if compact { 24.0 } else { 36.0 };
+        ui.horizontal(|ui| {
+            caption(ui, locale.text(key));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(value).size(14.0));
+            });
+        });
+    }
+    action
 }
 
 fn empty_state(
@@ -1380,33 +1637,33 @@ fn empty_state(
     action: &str,
     secondary: Option<&str>,
 ) -> (bool, bool) {
-    ui.add_space(((ui.available_height() - 200.0) * 0.45).max(0.0));
+    ui.add_space(((ui.available_height() - 284.0) * 0.46).max(0.0));
     ui.vertical_centered(|ui| {
-        window::app_mark(ui, 52.0);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            heading(ui, title);
-            caption(ui, detail);
-        });
-        ui.add_space(4.0);
-        if let Some(alternative) = secondary {
-            let width = 176.0;
-            ui.allocate_ui_with_layout(
-                egui::vec2(width * 2.0 + ui.spacing().item_spacing.x, CONTROL_HEIGHT),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    (
-                        ui.add_sized([width, CONTROL_HEIGHT], primary_button(ui, action))
-                            .clicked(),
-                        ui.add_sized([width, CONTROL_HEIGHT], Button::new(alternative))
-                            .clicked(),
+        ui.set_max_width(408.0);
+        surface(ui)
+            .inner_margin(26)
+            .show(ui, |ui| {
+                ui.set_width(350.0);
+                window::app_mark(ui, 64.0);
+                heading(ui, title);
+                caption(ui, detail);
+                ui.add_space(4.0);
+                let confirm = ui
+                    .add_sized(
+                        [ui.available_width(), CONTROL_HEIGHT],
+                        primary_button(ui, action),
                     )
-                },
-            )
+                    .clicked();
+                let open = secondary.is_some_and(|label| {
+                    ui.add_sized(
+                        [ui.available_width(), CONTROL_HEIGHT],
+                        Button::new((ActionIcon::Folder.text(), label)),
+                    )
+                    .clicked()
+                });
+                (confirm, open)
+            })
             .inner
-        } else {
-            (primary(ui, action).clicked(), false)
-        }
     })
     .inner
 }
@@ -1419,13 +1676,6 @@ fn check_password_pair(first: &PasswordEntry, second: &PasswordEntry) -> Result<
     } else {
         Ok(())
     }
-}
-
-fn setting_row(ui: &mut Ui, label: &str, action: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), action);
-    });
 }
 
 fn text_field(ui: &mut Ui, label: &str, value: &mut String) {
@@ -1450,28 +1700,27 @@ fn labeled_field<R>(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui) -> 
 impl TockPaste {
     pub fn render_main(&mut self, ctx: &egui::Context) {
         let locale = self.locale();
+        self.root_frame
+            .paint_shell(ctx, self.preferences.transparency);
         let modal_open = self.dialog.is_some();
-        let close = window::title_bar(ctx, locale, "TockPaste", true, !modal_open, |ui| {
+        let brand = if self.page == Page::Settings {
+            locale.text("settings")
+        } else {
+            "TockPaste"
+        };
+        let close = window::title_bar(ctx, locale, brand, true, !modal_open, |ui| {
             ui.add_enabled_ui(!modal_open, |ui| {
                 let spacing = ui.spacing_mut();
                 spacing.item_spacing.x = 6.0;
                 spacing.button_padding = egui::vec2(9.0, 7.0);
                 spacing.icon_spacing = 7.0;
                 let in_settings = self.page == Page::Settings;
-                let (settings_icon, settings_label, settings_style) = if in_settings {
-                    (
-                        ActionIcon::Back,
-                        locale.text("back_to_records"),
-                        IconButtonStyle::Selected,
-                    )
+                let (settings_icon, settings_label) = if in_settings {
+                    (ActionIcon::Back, locale.text("back_to_records"))
                 } else {
-                    (
-                        ActionIcon::Settings,
-                        locale.text("settings"),
-                        IconButtonStyle::Standard,
-                    )
+                    (ActionIcon::Settings, locale.text("settings"))
                 };
-                if icon_button(ui, settings_icon, settings_label, settings_style) {
+                if icon_button(ui, settings_icon, settings_label).clicked() {
                     self.platform.cancel_hotkey_capture();
                     self.page = if in_settings {
                         Page::Entries
@@ -1481,79 +1730,39 @@ impl TockPaste {
                     self.flash = None;
                 }
                 if self.vault.is_some()
-                    && icon_button(
-                        ui,
-                        ActionIcon::Lock,
-                        locale.text("lock"),
-                        IconButtonStyle::Standard,
-                    )
+                    && icon_button(ui, ActionIcon::Lock, locale.text("lock")).clicked()
                 {
                     self.lock();
                 }
-                self.vault_menu(ui, locale);
+                let shortcut = if self.platform.hotkey_error().is_none() {
+                    format!(
+                        "{} · {}",
+                        locale.text("find_and_copy"),
+                        self.preferences.hotkey
+                    )
+                } else {
+                    locale.text("find_and_copy").to_owned()
+                };
+                if icon_button(ui, ActionIcon::Search, &shortcut).clicked() {
+                    self.open_quick(ctx);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(6.0);
+                    self.vault_menu(ui, locale);
+                    window::drag_area(ui, ui.available_rect_before_wrap(), true);
+                });
             });
         });
         if close {
             self.close_main(ctx);
         }
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(STATUS_HEIGHT)
-            .frame(
-                Frame::new()
-                    .inner_margin(Margin::symmetric(window::GUTTER, 8))
-                    .fill(window::background(ctx.style().visuals.dark_mode)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let (status, is_error) = self.flash.as_ref().map_or_else(
-                        || {
-                            (
-                                if self.vault.is_some() {
-                                    locale.text("vault_open")
-                                } else if self.path.is_some() {
-                                    locale.text("vault_locked")
-                                } else {
-                                    locale.text("no_file")
-                                }
-                                .into(),
-                                false,
-                            )
-                        },
-                        |(message, error)| (message.render(locale), *error),
-                    );
-                    let color = if is_error {
-                        ui.visuals().error_fg_color
-                    } else {
-                        ui.visuals().weak_text_color()
-                    };
-                    if self.platform.hotkey_error().is_none() {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(self.preferences.hotkey.as_str())
-                                    .monospace()
-                                    .size(12.0)
-                                    .weak(),
-                            )
-                            .on_hover_text(locale.text("quick_shortcut"));
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(status.as_ref()).color(color))
-                                        .truncate(),
-                                )
-                                .on_hover_text(status.as_ref());
-                            });
-                        });
-                    } else {
-                        ui.add(
-                            egui::Label::new(RichText::new(status.as_ref()).color(color))
-                                .truncate(),
-                        )
-                        .on_hover_text(status.as_ref());
-                    }
-                });
-            });
         egui::CentralPanel::default()
-            .frame(Frame::central_panel(&ctx.style()).inner_margin(Margin::same(window::GUTTER)))
+            .frame(Frame::new().inner_margin(Margin {
+                left: 14,
+                right: 12,
+                top: 0,
+                bottom: 12,
+            }))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!modal_open, |ui| {
                     if self.page == Page::Settings {
@@ -1566,9 +1775,68 @@ impl TockPaste {
                 });
             });
         if !modal_open {
+            self.show_notice(ctx, locale);
             window::resize_main(ctx);
         } else if ctx.input(|input| input.pointer.any_pressed()) {
             ctx.send_viewport_cmd_to(dialog_id(), egui::ViewportCommand::Focus);
+        }
+    }
+
+    fn show_notice(&mut self, ctx: &egui::Context, locale: Locale) {
+        let id = egui::Id::new("main-notice");
+        let Some((message, is_error)) = &self.flash else {
+            ctx.data_mut(|data| data.remove::<(egui::Id, Instant)>(id));
+            return;
+        };
+        let text = message.render(locale);
+        let key = id.with((&text, is_error));
+        let expires = ctx.data_mut(|data| {
+            let deadline = || (key, Instant::now() + Duration::from_secs(4));
+            let timer = data.get_temp_mut_or_insert_with(id, deadline);
+            if timer.0 != key {
+                *timer = deadline();
+            }
+            timer.1
+        });
+        let remaining = expires.saturating_duration_since(Instant::now());
+        let mut close = !is_error && remaining.is_zero();
+        if !close {
+            if !is_error {
+                ctx.request_repaint_after(remaining);
+            }
+            egui::Area::new(id)
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -18.0])
+                .movable(false)
+                .show(ctx, |ui| {
+                    Frame::popup(ui.style())
+                        .corner_radius(window::PANEL_RADIUS)
+                        .inner_margin(Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.set_max_width((ctx.content_rect().width() - 72.0).min(540.0));
+                            ui.horizontal_wrapped(|ui| {
+                                let (icon, color) = if *is_error {
+                                    (ActionIcon::Info, ui.visuals().error_fg_color)
+                                } else {
+                                    (
+                                        ActionIcon::Check,
+                                        Palette::current(ui.ctx())
+                                            .colors(ui.visuals().dark_mode)
+                                            .secondary,
+                                    )
+                                };
+                                ui.label(icon.text().color(color));
+                                ui.add(egui::Label::new(text.as_ref()).wrap());
+                                if *is_error {
+                                    close = ui.button(locale.text("close")).clicked();
+                                }
+                            });
+                        });
+                });
+        }
+        if close {
+            ctx.data_mut(|data| data.remove::<(egui::Id, Instant)>(id));
+            self.flash = None;
         }
     }
 
@@ -1578,64 +1846,36 @@ impl TockPaste {
             .as_deref()
             .map(file_label)
             .unwrap_or_else(|| locale.text("file").into());
-        let label = if filename.chars().count() > 25 {
-            filename.chars().take(24).collect::<String>() + "…"
-        } else {
-            filename.clone()
-        };
-        let folder = egui::Id::new("vault-menu-folder");
-        let chevron = egui::Id::new("vault-menu-chevron");
-        let trigger = Button::new((
-            egui::Atom::custom(folder, [16.0, 16.0]),
-            label,
-            egui::Atom::custom(chevron, [10.0, 10.0]),
-        ))
-        .corner_radius(8)
-        .atom_ui(ui);
-        if let Some(rect) = trigger.rect(folder) {
-            ActionIcon::Folder.accent(ui, rect.center());
-        }
-        if let Some(rect) = trigger.rect(chevron) {
-            ActionIcon::ChevronDown.paint(
-                ui.painter(),
-                rect.center(),
-                egui::Stroke::new(1.3_f32, ui.visuals().weak_text_color()),
-            );
-        }
-        let dark = ui.visuals().dark_mode;
-        let frame = Frame::popup(ui.style())
-            .inner_margin(6)
-            .corner_radius(10)
-            .fill(window::background(dark).lerp_to_gamma(window::accent(dark), 0.04))
-            .stroke(ui.visuals().widgets.noninteractive.bg_stroke);
-        let menu = egui::Popup::menu(&trigger.response)
-            .gap(6.0)
-            .frame(frame)
-            .show(|ui| {
-                ui.set_min_width(224.0);
-                let spacing = ui.spacing_mut();
-                spacing.button_padding = egui::vec2(10.0, 6.0);
-                spacing.item_spacing.y = 3.0;
-                spacing.icon_spacing = 10.0;
-
-                if VaultMenuAction::Open.button(ui, locale) {
-                    ui.close();
-                    self.pick_open();
+        let name = filename.strip_suffix(".tockpaste").unwrap_or(&filename);
+        let trigger = ui.add(
+            Button::new((
+                RichText::new(name).size(14.0),
+                ActionIcon::ChevronDown.text(),
+            ))
+            .truncate()
+            .frame_when_inactive(false)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(9),
+        );
+        trigger.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                format!("{} · {filename}", locale.text("select_vault")),
+            )
+        });
+        let items = vault_items(locale, self.vault.is_some());
+        match menu::popup(ui, &trigger, &items, egui::RectAlign::BOTTOM_START, 210.0) {
+            Some(VaultMenuAction::Create) => self.pick_create(),
+            Some(VaultMenuAction::Open) => self.pick_open(),
+            Some(VaultMenuAction::Backup) => self.backup(),
+            Some(VaultMenuAction::About) => self.open_about(ui.ctx()),
+            None => {
+                if !egui::Popup::is_any_open(ui.ctx()) {
+                    trigger
+                        .on_hover_text(self.path.as_deref().map(display_path).unwrap_or(filename));
                 }
-                if VaultMenuAction::Create.button(ui, locale) {
-                    ui.close();
-                    self.pick_create();
-                }
-                if self.vault.is_some() {
-                    ui.separator();
-                    if VaultMenuAction::Backup.button(ui, locale) {
-                        ui.close();
-                        self.backup();
-                    }
-                }
-            });
-        if menu.is_none() {
-            trigger.response.on_hover_text(filename);
+            }
         }
     }
 
@@ -1686,32 +1926,8 @@ impl TockPaste {
             return;
         }
         let order_before = self.preferences.record_order;
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                heading(ui, locale.text("records"));
-                caption(
-                    ui,
-                    Message::new("record_count")
-                        .with("count", count)
-                        .render(locale),
-                );
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().button_padding.x = 9.0;
-                if icon_button(
-                    ui,
-                    ActionIcon::Add,
-                    locale.text("add_record"),
-                    IconButtonStyle::Primary,
-                ) {
-                    self.set_dialog(Dialog::Record(Box::new(RecordDraft::new())));
-                }
-            });
-        });
-        ui.add_space(4.0);
-        ui.spacing_mut().item_spacing.x = f32::from(INSET);
-        ui.columns(2, |columns| {
+        let clock = RecordClock::for_rows(ui, locale);
+        record_columns(ui, |columns| {
             let Some(vault) = self.vault.as_ref() else {
                 return;
             };
@@ -1719,29 +1935,60 @@ impl TockPaste {
             let mut action = None;
             let no_matches = {
                 let ui = &mut columns[0];
+                ui.add_space(9.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(5.0);
+                    ui.spacing_mut().item_spacing.x = 9.0;
+                    heading(ui, locale.text("records"));
+                    ui.label(RichText::new(count.to_string()).weak())
+                        .on_hover_text(
+                            Message::new("record_count")
+                                .with("count", count)
+                                .render(locale)
+                                .as_ref(),
+                        );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(5.0);
+                        if action_button(ui, ActionIcon::Add, locale.text("add_short"))
+                            .on_hover_text(locale.text("add_record"))
+                            .clicked()
+                        {
+                            action = Some(RecordAction::Add);
+                        }
+                    });
+                });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().interact_size.y = CONTROL_HEIGHT;
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        egui::ComboBox::from_id_salt("records-order")
-                            .width(126.0)
-                            .selected_text(self.preferences.record_order.label(locale))
-                            .show_ui(ui, |ui| {
-                                for order in [RecordOrder::Manual, RecordOrder::Alphabetical] {
-                                    ui.selectable_value(
-                                        &mut self.preferences.record_order,
-                                        order,
-                                        order.label(locale),
-                                    );
-                                }
-                            })
-                            .response
-                            .on_hover_text(locale.text("record_order"));
+                        let order_icon = match self.preferences.record_order {
+                            RecordOrder::Manual => ActionIcon::Manual,
+                            RecordOrder::Alphabetical => ActionIcon::Alphabetical,
+                        };
+                        let order_button = icon_button(ui, order_icon, locale.text("record_order"));
+                        let orders =
+                            [RecordOrder::Manual, RecordOrder::Alphabetical].map(|order| {
+                                Item::option(
+                                    order,
+                                    order.label(locale),
+                                    order == self.preferences.record_order,
+                                )
+                            });
+                        if let Some(order) = menu::popup(
+                            ui,
+                            &order_button,
+                            &orders,
+                            egui::RectAlign::BOTTOM_END,
+                            174.0,
+                        ) {
+                            self.preferences.record_order = order;
+                        }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(
-                                input_field(&mut self.query)
-                                    .hint_text(locale.text("search_records"))
-                                    .desired_width(f32::INFINITY),
+                            search_field(
+                                ui,
+                                &mut self.query,
+                                locale.text("search_records"),
+                                CONTROL_HEIGHT,
                             );
                         });
                     });
@@ -1759,9 +2006,9 @@ impl TockPaste {
                         caption(ui, locale.text("no_matches"));
                         return;
                     }
-                    let clock = RecordClock::for_rows(ui, locale);
                     if self.preferences.record_order == RecordOrder::Manual {
-                        action = manual_records(ui, records, indices, &mut self.selected, clock);
+                        action = manual_records(ui, records, indices, &mut self.selected, clock)
+                            .or(action.take());
                     } else {
                         let rows = RecordRows::allocate(ui, indices.len());
                         for position in rows.visible.clone() {
@@ -1784,84 +2031,38 @@ impl TockPaste {
                 indices.is_empty()
             };
             let ui = &mut columns[1];
+            let height = ui.available_height();
+            let copied = self.copied.is_some_and(|(index, until)| {
+                let left = until.saturating_duration_since(Instant::now());
+                if index == self.selected && !left.is_zero() {
+                    request_timed_repaint(ui, left);
+                    true
+                } else {
+                    false
+                }
+            });
             ScrollArea::vertical()
                 .id_salt("record-detail")
-                .auto_shrink([false, true])
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    surface(ui).show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 8.0);
-                        ui.spacing_mut().button_padding = egui::vec2(8.0, 6.0);
-                        if no_matches {
-                            caption(ui, locale.text("record_details_empty"));
-                            return;
-                        }
-                        let record = &records[self.selected];
-                        ui.horizontal(|ui| {
-                            let (mark, _) =
-                                ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
-                            record_mark(
-                                ui.painter(),
-                                mark,
-                                record,
-                                window::accent(ui.visuals().dark_mode),
-                            );
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                ui.label(RichText::new(record.display_name()).size(21.0).strong());
-                                caption(ui, record.account());
-                            });
-                        });
-                        ui.separator();
-                        if record.display_name() != record.service() {
-                            caption(
-                                ui,
-                                Message::new("record_service")
-                                    .with("service", record.service())
-                                    .render(locale),
-                            );
-                        }
-                        let settings = record.parameters();
-                        egui::Grid::new("record-parameters")
-                            .num_columns(2)
-                            .min_row_height(20.0)
-                            .spacing([20.0, 6.0])
-                            .show(ui, |ui| {
-                                caption(ui, locale.text("record_type"));
-                                ui.label("TOTP");
-                                ui.end_row();
-                                caption(ui, locale.text("parameters"));
-                                ui.label(otp_parameters(settings, locale).as_ref());
-                                ui.end_row();
-                            });
-                        ui.horizontal_wrapped(|ui| {
-                            let spacing = ui.spacing_mut();
-                            spacing.item_spacing.x = 8.0;
-                            spacing.button_padding = egui::vec2(9.0, 7.0);
-                            spacing.icon_spacing = 8.0;
-                            if copy_code_button(ui, locale.text("copy_code")) {
-                                action = Some(RecordAction::Copy);
-                            }
-                            if icon_button(
-                                ui,
-                                ActionIcon::Edit,
-                                locale.text("edit_record"),
-                                IconButtonStyle::Standard,
-                            ) {
-                                action = Some(RecordAction::Edit);
-                            }
-                            if icon_button(
-                                ui,
-                                ActionIcon::Delete,
-                                locale.text("delete"),
-                                IconButtonStyle::Destructive,
-                            ) {
-                                action = Some(RecordAction::Remove);
+                    let pad = (ui.available_width() * 0.065).round().clamp(16.0, 34.0) as i8;
+                    surface(ui)
+                        .inner_margin(Margin::symmetric(pad, 18))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.set_min_height((height - 36.0).max(0.0));
+                            if no_matches {
+                                caption(ui, locale.text("record_details_empty"));
+                            } else {
+                                action = record_detail(ui, &records[self.selected], clock, copied)
+                                    .or(action.take());
                             }
                         });
-                    });
                 });
             match action {
+                Some(RecordAction::Add) => {
+                    self.set_dialog(Dialog::Record(Box::new(RecordDraft::new())))
+                }
                 Some(RecordAction::Copy) => self.copy_from_main(ui.ctx(), self.selected),
                 Some(RecordAction::Edit) => self.set_dialog(Dialog::Record(Box::new(
                     RecordDraft::edit(self.selected, &records[self.selected]),
@@ -1881,222 +2082,6 @@ impl TockPaste {
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui) {
-        let locale = self.locale();
-        heading(ui, locale.text("settings"));
-        ui.add_space(4.0);
-        ui.spacing_mut().scroll = egui::style::ScrollStyle {
-            bar_width: 8.0,
-            bar_inner_margin: 12.0,
-            bar_outer_margin: 8.0,
-            foreground_color: true,
-            ..egui::style::ScrollStyle::solid()
-        };
-        ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                let old = self.preferences.appearance;
-                surface(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(
-                        RichText::new(locale.text("application"))
-                            .size(17.0)
-                            .strong(),
-                    );
-                    ui.separator();
-                    self.hotkey_setting(ui);
-                    if let Some(message) = self.platform.hotkey_error() {
-                        caption(ui, message.render(locale));
-                        if ui.button(locale.text("find_and_copy")).clicked() {
-                            self.open_quick(ui.ctx());
-                        }
-                    }
-                    let current = if self.preferences.language == AUTO_LANGUAGE {
-                        AUTO_LANGUAGE
-                    } else {
-                        locale.code()
-                    };
-                    let mut selected = current;
-                    let auto = locale.text("language_auto");
-                    setting_row(ui, locale.text("language"), |ui| {
-                        egui::ComboBox::from_id_salt("language")
-                            .selected_text(if current == AUTO_LANGUAGE {
-                                auto
-                            } else {
-                                locale.name()
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut selected, AUTO_LANGUAGE, auto);
-                                for language in Locale::available() {
-                                    ui.selectable_value(
-                                        &mut selected,
-                                        language.code(),
-                                        language.name(),
-                                    );
-                                }
-                            });
-                    });
-                    if selected != current {
-                        self.set_language(ui.ctx(), selected);
-                    }
-                    setting_row(ui, locale.text("theme"), |ui| {
-                        for theme in [Appearance::Dark, Appearance::Light, Appearance::System] {
-                            if ui
-                                .add(Button::selectable(
-                                    self.preferences.appearance == theme,
-                                    theme.label(locale),
-                                ))
-                                .clicked()
-                            {
-                                self.preferences.appearance = theme;
-                            }
-                        }
-                    });
-                });
-                if old != self.preferences.appearance {
-                    self.preferences.appearance.apply(ui.ctx());
-                    ui.ctx().request_repaint_of(quick_id());
-                    ui.ctx().request_repaint_of(dialog_id());
-                    self.save_preferences();
-                }
-                surface(ui).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(RichText::new(locale.text("vault")).size(17.0).strong());
-                    ui.separator();
-                    if let Some(path) = &self.path {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.label(RichText::new(file_label(path)).strong());
-                            caption(ui, display_path(path));
-                        });
-                    }
-                    if let Some(vault) = self.vault.as_mut() {
-                        let old = vault.access_mode();
-                        let mut mode = old;
-                        let label = |value| match value {
-                            AccessMode::Session => locale.text("access_session"),
-                            AccessMode::EveryRequest => locale.text("access_every_request"),
-                        };
-                        setting_row(ui, locale.text("access_mode"), |ui| {
-                            egui::ComboBox::from_id_salt("access")
-                                .width(230.0)
-                                .selected_text(label(old))
-                                .show_ui(ui, |ui| {
-                                    for item in [AccessMode::Session, AccessMode::EveryRequest] {
-                                        ui.selectable_value(&mut mode, item, label(item));
-                                    }
-                                });
-                        });
-                        if mode != old {
-                            match vault.set_access_mode(mode) {
-                                Ok(()) => self.close_quick(),
-                                Err(error) => self.flash = Some((error.into(), true)),
-                            }
-                        }
-                    }
-                    #[cfg(windows)]
-                    if self.vault.is_some() {
-                        self.hello_setting(ui);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if self.vault.is_some() {
-                            if ui.button(locale.text("change_master_password")).clicked() {
-                                self.set_dialog(Dialog::Password {
-                                    current: PasswordEntry::default(),
-                                    new: PasswordEntry::default(),
-                                    repeat: PasswordEntry::default(),
-                                    keep_hello: self.hello_configured(self.path.as_deref()),
-                                });
-                            }
-                            if ui.button(locale.text("save_backup")).clicked() {
-                                self.backup();
-                            }
-                        }
-                        if ui.button(locale.text("open_backup")).clicked() {
-                            self.pick_open();
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(locale.text("about")).clicked() {
-                            self.open_about(ui.ctx());
-                        }
-                    });
-                });
-            });
-    }
-
-    #[cfg(windows)]
-    fn hello_setting(&mut self, ui: &mut Ui) {
-        let locale = self.locale();
-        let configured = self.hello_configured(self.path.as_deref());
-        let mut enabled = configured;
-        let legacy = configured
-            && self
-                .path
-                .as_deref()
-                .and_then(|path| system_unlock::Binding::load(path).ok().flatten())
-                .is_some_and(|binding| binding.needs_upgrade());
-        setting_row(ui, locale.text("hello_unlock"), |ui| {
-            let can_change = !self.busy() && (configured || system_unlock::available());
-            if checkbox(ui, &mut enabled, None, can_change).changed() {
-                if enabled {
-                    self.set_dialog(Dialog::EnableHello(PasswordEntry::default()));
-                } else {
-                    self.disable_hello();
-                }
-            }
-        });
-        if system_unlock::available() {
-            caption(ui, locale.text("hello_description"));
-            if legacy {
-                caption(ui, locale.text("hello_legacy"));
-                if ui
-                    .add_enabled(!self.busy(), Button::new(locale.text("hello_reconfigure")))
-                    .clicked()
-                {
-                    self.set_dialog(Dialog::EnableHello(PasswordEntry::default()));
-                }
-            }
-        } else {
-            caption(ui, locale.text("hello_windows_settings"));
-        }
-    }
-
-    fn hotkey_setting(&mut self, ui: &mut Ui) {
-        let locale = self.locale();
-        let capture = self.platform.hotkey_capture_text();
-        setting_row(ui, locale.text("global_shortcut"), |ui| {
-            let label = match capture.as_deref() {
-                Some("") => locale.text("shortcut_press"),
-                Some(binding) => binding,
-                None => self.preferences.hotkey.as_str(),
-            };
-            let field = ui.add_sized([144.0, 36.0], Button::selectable(capture.is_some(), label));
-            if field.clicked() {
-                self.hotkey_capture_error = None;
-                if capture.is_some() {
-                    self.platform.cancel_hotkey_capture();
-                } else if let Err(error) = self.platform.start_hotkey_capture() {
-                    self.hotkey_capture_error = Some(error);
-                }
-                ui.ctx().request_repaint();
-            } else if capture.is_some()
-                && ui.input(|input| input.pointer.any_pressed())
-                && !field.contains_pointer()
-            {
-                self.platform.cancel_hotkey_capture();
-            }
-        });
-        if capture.is_some() {
-            caption(ui, locale.text("shortcut_hint"));
-        }
-        if let Some(message) = &self.hotkey_capture_error {
-            error(ui, message, locale);
-        }
-    }
-
     pub fn about_viewport(&self, root: &egui::Context) -> Option<(egui::ViewportBuilder, bool)> {
         let locale = self.locale();
         let frame = self.about_frame.as_ref()?;
@@ -2105,7 +2090,7 @@ impl TockPaste {
                 root,
                 about_id(),
                 &format!("TockPaste · {}", locale.text("about")),
-                [480.0, 286.0],
+                [464.0, if self.licenses.open { 530.0 } else { 304.0 }],
             )
             .with_taskbar(true),
             frame.is_shown(),
@@ -2117,44 +2102,37 @@ impl TockPaste {
         let Some(frame) = &mut self.about_frame else {
             return false;
         };
+        let previous_license = self.licenses.open;
         let native = class != egui::ViewportClass::Embedded;
-        let key_close = ctx.input(|input| {
-            input.key_pressed(egui::Key::Escape) || input.key_pressed(egui::Key::Enter)
-        });
-        let close = if key_close
-            || (native && ctx.input(|input| input.viewport().close_requested()))
+        let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let close = if (native && ctx.input(|i| i.viewport().close_requested()))
+            || (escape && !self.licenses.back())
         {
             true
         } else if native {
             frame.child(ctx, &format!("TockPaste · {}", locale.text("about")), None);
+            frame.paint_shell(ctx, self.preferences.transparency);
             let title_close =
                 window::title_bar(ctx, locale, locale.text("about"), false, true, |_| {});
-            let button_close = egui::TopBottomPanel::bottom("about-actions")
-                .frame(
-                    Frame::new()
-                        .fill(window::background(ctx.style().visuals.dark_mode))
-                        .inner_margin(Margin::symmetric(window::GUTTER, 12)),
-                )
-                .show(ctx, |ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        primary(ui, locale.text("close")).clicked()
-                    })
-                    .inner
-                })
-                .inner;
             egui::CentralPanel::default()
-                .frame(
-                    Frame::central_panel(&ctx.style()).inner_margin(Margin::same(window::GUTTER)),
-                )
-                .show(ctx, |ui| about_content(ui, locale));
-            title_close || button_close
+                .frame(surface_for_about(ctx))
+                .show(ctx, |ui| {
+                    frame.fade_in(ui);
+                    about_content(ui, locale, &mut self.licenses);
+                });
+            title_close
         } else {
-            let modal = egui::Modal::new(egui::Id::new("about-embedded")).show(ctx, |ui| {
-                about_content(ui, locale);
-                primary(ui, locale.text("close")).clicked()
-            });
-            modal.inner || modal.should_close()
+            egui::Modal::new(egui::Id::new("about-embedded"))
+                .show(ctx, |ui| {
+                    ui.set_width(398.0_f32.min(ui.available_width()));
+                    about_content(ui, locale, &mut self.licenses);
+                })
+                .should_close()
         };
+        if previous_license != self.licenses.open {
+            // The root owns the viewport size and may be hidden in the tray.
+            self.platform.repaint_main(ctx);
+        }
         if close {
             self.about_frame = None;
             if native {
@@ -2186,31 +2164,69 @@ impl TockPaste {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let (heading, size) = match &dialog {
-            Dialog::Unlock(_) => (locale.text("unlock_vault"), [608.0, 350.0]),
-            Dialog::Open { .. } => (locale.text("open_vault"), [608.0, 380.0]),
-            Dialog::Create { .. } => (locale.text("create_vault"), [644.0, 482.0]),
-            Dialog::Record(draft) if draft.edit_index.is_some() => {
-                (locale.text("edit_record"), [662.0, 652.0])
+        // Commit the source before sizing the viewport. The click frame still
+        // paints the old body, footer and selection as one complete layout.
+        if let Dialog::Record(draft) = &mut dialog
+            && let Some(source) = draft.pending_source.take()
+            && draft.preview.is_none()
+        {
+            draft.source = source;
+            draft.input = Zeroizing::default();
+            draft.qr = Default::default();
+            self.dialog_error = None;
+        }
+        let (heading, mut size) = match &dialog {
+            Dialog::Unlock(_) => (locale.text("unlock_vault"), [462.0, 372.0]),
+            Dialog::Open { .. } => (locale.text("open_vault"), [476.0, 380.0]),
+            Dialog::Create { .. } => (locale.text("create_vault"), [476.0, 465.0]),
+            Dialog::Record(draft) => {
+                let key = if draft.edit_index.is_some() {
+                    "edit_entry"
+                } else if draft.preview.is_some() || draft.qr.has_results() {
+                    "review_import"
+                } else {
+                    "new_record"
+                };
+                (locale.text(key), record_dialog_size(draft))
             }
-            Dialog::Record(draft) if draft.preview.is_some() || draft.qr.has_results() => {
-                (locale.text("review_import"), [662.0, 652.0])
+            Dialog::Remove(_) => (locale.text("delete_record_question"), [496.0, 350.0]),
+            Dialog::Password { .. } => {
+                let hello = self.hello_configured(self.path.as_deref());
+                (
+                    locale.text("change_master_password"),
+                    [480.0, if hello { 454.0 } else { 410.0 }],
+                )
             }
-            Dialog::Record(_) => (locale.text("add_record"), [662.0, 652.0]),
-            Dialog::Remove(_) => (locale.text("delete_record_question"), [584.0, 312.0]),
-            Dialog::Password { .. } => (locale.text("change_master_password"), [644.0, 566.0]),
             #[cfg(windows)]
-            Dialog::EnableHello(_) => (locale.text("hello_setup"), [608.0, 376.0]),
+            Dialog::EnableHello(_) => (locale.text("hello_setup"), [508.0, 376.0]),
         };
+        let initial_size = size;
+        if let Some(message) = &self.dialog_error {
+            let text = message.render(locale);
+            let height = root.fonts_mut(|font| {
+                font.layout(
+                    text.into_owned(),
+                    egui::FontId::proportional(14.0),
+                    Color32::PLACEHOLDER,
+                    size[0] - 66.0,
+                )
+                .size()
+                .y
+            });
+            size[1] += height + 12.0;
+        }
         let title = format!("TockPaste · {heading}");
         let mut closed = false;
         root.show_viewport_immediate(
             dialog_id(),
-            window::child_viewport(root, dialog_id(), &title, size),
+            self.dialog_frame
+                .dialog_viewport(root, dialog_id(), &title, size),
             |ctx, class| {
                 let busy = self.busy();
                 if class != egui::ViewportClass::Embedded {
                     self.dialog_frame.child(ctx, &title, Some(&self.root_frame));
+                    self.dialog_frame
+                        .paint_shell(ctx, self.preferences.transparency);
                     if ctx.input(|input| input.viewport().close_requested()) {
                         if busy {
                             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2219,24 +2235,26 @@ impl TockPaste {
                             return;
                         }
                     }
-                    if window::title_bar(ctx, locale, "TockPaste", false, !busy, |_| {}) {
+                    let caption = match &dialog {
+                        Dialog::Remove(_) => locale.text("remove_entry"),
+                        Dialog::Unlock(_) => "TockPaste",
+                        _ => heading,
+                    };
+                    if window::title_bar(ctx, locale, caption, false, !busy, |_| {}) {
                         closed = true;
                         return;
                     }
                     let (submit, cancel) = egui::TopBottomPanel::bottom("dialog-actions")
-                        .frame(
-                            Frame::new()
-                                .fill(window::background(ctx.style().visuals.dark_mode))
-                                .inner_margin(Margin::symmetric(window::GUTTER, 12)),
-                        )
+                        .show_separator_line(false)
+                        .frame(dialog_panel(ctx, true))
                         .show(ctx, |ui| self.dialog_actions(ui, &dialog, busy))
                         .inner;
                     let entered = egui::CentralPanel::default()
-                        .frame(
-                            Frame::central_panel(&ctx.style())
-                                .inner_margin(Margin::same(window::GUTTER)),
-                        )
-                        .show(ctx, |ui| self.dialog_form(ui, &mut dialog, heading, busy))
+                        .frame(dialog_body_panel(ctx, &dialog))
+                        .show(ctx, |ui| {
+                            self.dialog_frame.fade_in(ui);
+                            self.dialog_form(ui, &mut dialog, heading, busy)
+                        })
                         .inner;
                     closed = !busy
                         && (cancel
@@ -2263,6 +2281,11 @@ impl TockPaste {
             self.dialog_error = None;
             root.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         } else {
+            if let Dialog::Record(draft) = &dialog
+                && (draft.pending_source.is_some() || record_dialog_size(draft) != initial_size)
+            {
+                root.request_repaint();
+            }
             self.dialog = Some(dialog);
         }
     }
@@ -2280,6 +2303,18 @@ impl TockPaste {
             }
             _ => None,
         };
+        if matches!(dialog, Dialog::Unlock(_)) && !busy && !ui.ctx().embed_viewports() {
+            let button = Button::new((
+                ActionIcon::Lock.text().color(primary_text_color(ui)),
+                RichText::new(locale.text("unlock"))
+                    .font(semibold(15.0))
+                    .color(primary_text_color(ui)),
+            ))
+            .fill(ui.visuals().selection.stroke.color)
+            .stroke(egui::Stroke::NONE);
+            let submit = ui.add_sized([ui.available_width(), 42.0], button).clicked();
+            return (submit, false);
+        }
         let label = match dialog {
             Dialog::Unlock(_) => locale.text("unlock"),
             Dialog::Open { .. } => locale.text("open"),
@@ -2298,15 +2333,27 @@ impl TockPaste {
         };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let action = if matches!(dialog, Dialog::Remove(_)) {
-                Button::new(RichText::new(label).color(ui.visuals().error_fg_color))
+                Button::new(
+                    RichText::new(label)
+                        .color(ui.visuals().window_fill)
+                        .font(semibold(14.0)),
+                )
+                .fill(ui.visuals().error_fg_color)
+                .stroke(egui::Stroke::NONE)
             } else {
                 primary_button(ui, label)
             };
             let submit = ui
-                .add_enabled(!busy && qr_import.is_none_or(|qr| qr.ready()), action)
+                .add_enabled(
+                    !busy && qr_import.is_none_or(|qr| qr.ready()),
+                    action.min_size(egui::vec2(108.0, 38.0)),
+                )
                 .clicked();
             let cancel = ui
-                .add_enabled(!busy, Button::new(locale.text("cancel")))
+                .add_enabled(
+                    !busy,
+                    Button::new(locale.text("cancel")).min_size(egui::vec2(92.0, 38.0)),
+                )
                 .clicked();
             if busy {
                 busy_spinner(ui);
@@ -2318,13 +2365,44 @@ impl TockPaste {
 
     fn dialog_form(&mut self, ui: &mut Ui, dialog: &mut Dialog, title: &str, busy: bool) -> bool {
         let locale = self.locale();
-        heading(ui, title);
-        ui.add_space(4.0);
+        let emblem = match dialog {
+            Dialog::Unlock(_) => Some(ActionIcon::Lock),
+            Dialog::Remove(_) => Some(ActionIcon::Delete),
+            _ => None,
+        };
+        if let Some(icon) = emblem
+            && ui.available_height() >= 170.0
+        {
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let color = if matches!(dialog, Dialog::Remove(_)) {
+                    ui.visuals().error_fg_color
+                } else {
+                    ui.visuals().selection.stroke.color
+                };
+                let (badge, _) = ui.allocate_exact_size(Vec2::splat(52.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(badge, 16, color.gamma_multiply(0.13));
+                icon.paint(ui.painter(), badge.center(), 26.0, color);
+                if let Dialog::Unlock(_) = dialog
+                    && let Some(path) = self.path.as_deref()
+                {
+                    let filename = file_label(path);
+                    let name = filename.strip_suffix(".tockpaste").unwrap_or(&filename);
+                    ui.add(egui::Label::new(RichText::new(name).font(semibold(22.0))).truncate())
+                        .on_hover_text(display_path(path));
+                    caption(ui, locale.text("vault_locked"));
+                } else {
+                    heading(ui, title);
+                }
+            });
+        } else if emblem.is_some() || ui.ctx().embed_viewports() {
+            heading(ui, title);
+        }
         if let Dialog::Record(draft) = dialog
             && draft.preview.is_none()
         {
-            ui.add_enabled_ui(!busy, |ui| self.record_source(ui, draft));
-            ui.add_space(4.0);
+            Self::record_source(ui, draft, locale, busy);
             if draft.source == ImportSource::Qr {
                 ui.add_enabled_ui(!busy, |ui| self.qr_fields(ui, draft));
                 return false;
@@ -2336,18 +2414,13 @@ impl TockPaste {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_enabled_ui(!busy, |ui| match dialog {
-                    Dialog::Unlock(field) => {
-                        if let Some(path) = self.path.as_deref() {
-                            caption(ui, file_label(path));
-                        }
-                        password(
-                            ui,
-                            field,
-                            locale.text("master_password"),
-                            &mut self.focus_dialog,
-                            locale,
-                        )
-                    }
+                    Dialog::Unlock(field) => password(
+                        ui,
+                        field,
+                        locale.text("master_password"),
+                        &mut self.focus_dialog,
+                        locale,
+                    ),
                     Dialog::Open {
                         path,
                         password: field,
@@ -2386,15 +2459,24 @@ impl TockPaste {
                             locale,
                         )
                     }
-                    Dialog::Record(draft) => self.record_fields(ui, draft),
+                    Dialog::Record(draft) => Self::record_fields(ui, draft, locale),
                     Dialog::Remove(index) => {
                         if let Some(record) = self
                             .vault
                             .as_ref()
                             .and_then(|vault| vault.records().get(*index))
                         {
-                            ui.label(format!("{} · {}", record.display_name(), record.account()));
-                            caption(ui, locale.text("delete_record_hint"));
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        record.display_name(),
+                                        record.account()
+                                    ))
+                                    .font(semibold(15.0)),
+                                );
+                                caption(ui, locale.text("delete_record_hint"));
+                            });
                         }
                         false
                     }
@@ -2404,6 +2486,7 @@ impl TockPaste {
                         repeat,
                         keep_hello,
                     } => {
+                        ui.spacing_mut().item_spacing.y = 8.0;
                         password(
                             ui,
                             current,
@@ -2420,9 +2503,23 @@ impl TockPaste {
                             locale,
                         );
                         if self.hello_configured(self.path.as_deref()) {
-                            checkbox(ui, keep_hello, Some(locale.text("hello_keep")), true);
+                            let label = locale.text("hello_keep");
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(label).size(14.0));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    settings::switch(ui, keep_hello, true, label);
+                                });
+                            });
                         }
-                        caption(ui, locale.text("change_password_hint"));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().interact_size.y = 20.0;
+                            ui.label(
+                                ActionIcon::Info
+                                    .text()
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                            caption(ui, locale.text("change_password_hint"));
+                        });
                         enter
                     }
                     #[cfg(windows)]
@@ -2536,8 +2633,50 @@ impl TockPaste {
 
     fn qr_fields(&mut self, ui: &mut Ui, draft: &mut RecordDraft) {
         let locale = self.locale();
+        if draft.qr.camera.is_none()
+            && draft.qr.errors.is_empty()
+            && !draft.qr.has_results()
+            && ui.available_height() >= 184.0
+        {
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(
+                    ui.available_width(),
+                    (ui.available_height() - 62.0).min(236.0),
+                ),
+                egui::Sense::hover(),
+            );
+            ui.painter()
+                .rect_filled(rect, window::PANEL_RADIUS, ui.visuals().extreme_bg_color);
+            ActionIcon::Qr.paint(
+                ui.painter(),
+                rect.center() - egui::vec2(0.0, 14.0),
+                48.0,
+                ui.visuals().selection.stroke.color,
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 30.0),
+                egui::Align2::CENTER_CENTER,
+                locale.text("qr_image_filter"),
+                egui::FontId::proportional(14.0),
+                ui.visuals().weak_text_color(),
+            );
+        }
+        let width = if camera::AVAILABLE {
+            ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor()
+        } else {
+            ui.available_width()
+        };
         ui.horizontal_wrapped(|ui| {
-            if ui.button(locale.text("from_file")).clicked() {
+            if ui
+                .add_sized(
+                    [width, 38.0],
+                    Button::new((
+                        ActionIcon::Image.text(),
+                        locale.text("from_file").trim_end_matches('…'),
+                    )),
+                )
+                .clicked()
+            {
                 draft.qr.camera = None;
                 if let Some(paths) = rfd::FileDialog::new()
                     .set_title(locale.text("qr_image_title"))
@@ -2561,11 +2700,20 @@ impl TockPaste {
             }
             if camera::AVAILABLE {
                 if draft.qr.camera.is_some() {
-                    if ui.button(locale.text("camera_stop")).clicked() {
+                    if ui
+                        .add_sized([width, 38.0], Button::new(locale.text("camera_stop")))
+                        .clicked()
+                    {
                         draft.qr.camera = None;
                         self.dialog_error = None;
                     }
-                } else if ui.button(locale.text("from_camera")).clicked() {
+                } else if ui
+                    .add_sized(
+                        [width, 38.0],
+                        Button::new((ActionIcon::Camera.text(), locale.text("from_camera"))),
+                    )
+                    .clicked()
+                {
                     self.dialog_error = None;
                     draft.qr.errors.clear();
                     match CameraScan::start(ui.ctx()) {
@@ -2579,13 +2727,20 @@ impl TockPaste {
             let mut codes = camera.poll(ui.ctx());
             if camera.devices.len() > 1 {
                 let mut selected = camera.selected;
-                egui::ComboBox::from_id_salt("qr-camera-device")
-                    .selected_text(&camera.devices[camera.selected])
-                    .show_ui(ui, |ui| {
-                        for (index, name) in camera.devices.iter().enumerate() {
-                            ui.selectable_value(&mut selected, index, name);
-                        }
-                    });
+                let devices: Vec<_> = camera
+                    .devices
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| Item::option(index, name, camera.selected == index))
+                    .collect();
+                if let Some(index) = menu::dropdown(
+                    ui,
+                    &camera.devices[camera.selected],
+                    &devices,
+                    ui.available_width(),
+                ) {
+                    selected = index;
+                }
                 if selected != camera.selected {
                     camera.switch(selected);
                     draft.qr.errors.clear();
@@ -2604,15 +2759,13 @@ impl TockPaste {
             draft.load_record(record);
             return;
         }
-        if let Some(camera) = draft.qr.camera.as_ref() {
-            if let Some(message) = &camera.error {
-                error(ui, message, locale);
-            } else if camera.preview.is_none() {
-                ui.horizontal(|ui| {
-                    busy_spinner(ui);
-                    caption(ui, locale.text("camera_connecting"));
-                });
-            }
+        if let Some(message) = draft
+            .qr
+            .camera
+            .as_ref()
+            .and_then(|camera| camera.error.as_ref())
+        {
+            error(ui, message, locale);
         }
         let texture = draft
             .qr
@@ -2622,30 +2775,42 @@ impl TockPaste {
         qr_preview(ui, &draft.qr, texture, locale);
     }
 
-    fn record_source(&mut self, ui: &mut Ui, draft: &mut RecordDraft) {
-        let locale = self.locale();
-        ui.horizontal_wrapped(|ui| {
-            for (source, label) in [
-                (ImportSource::Manual, locale.text("record_source_manual")),
-                (ImportSource::Link, locale.text("record_source_link")),
-                (ImportSource::Qr, locale.text("record_source_qr")),
-            ] {
-                if ui
-                    .add(Button::selectable(draft.source == source, label))
-                    .clicked()
-                    && draft.source != source
-                {
-                    draft.source = source;
-                    draft.input = Zeroizing::default();
-                    draft.qr = Default::default();
-                    self.dialog_error = None;
-                }
-            }
-        });
+    fn record_source(ui: &mut Ui, draft: &mut RecordDraft, locale: Locale, busy: bool) {
+        let choices = [
+            (
+                ImportSource::Manual,
+                locale.text("record_source_manual"),
+                Some(ActionIcon::Key),
+            ),
+            (
+                ImportSource::Link,
+                locale.text("record_source_link"),
+                Some(ActionIcon::Link),
+            ),
+            (
+                ImportSource::Qr,
+                locale.text("record_source_qr"),
+                Some(ActionIcon::Qr),
+            ),
+        ];
+        let extra = if draft.qr.camera.is_some() { 15 } else { 0 };
+        let source = Frame::new()
+            .inner_margin(Margin::symmetric(extra, 0))
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!busy, |ui| menu::segments(ui, draft.source, &choices))
+                    .inner
+            })
+            .inner;
+        if draft.source != source {
+            draft.pending_source = Some(source);
+        }
+        // The compact link form already has a full item gap above its only field.
+        if draft.source != ImportSource::Link {
+            ui.add_space(4.0);
+        }
     }
 
-    fn record_fields(&mut self, ui: &mut Ui, draft: &mut RecordDraft) -> bool {
-        let locale = self.locale();
+    fn record_fields(ui: &mut Ui, draft: &mut RecordDraft, locale: Locale) -> bool {
         if draft.preview.is_none() && draft.source == ImportSource::Link {
             return labeled_field(ui, locale.text("otpauth_link"), |ui| {
                 sensitive_input(
@@ -2653,7 +2818,7 @@ impl TockPaste {
                     &mut draft.input,
                     "otpauth://totp/…",
                     true,
-                    f32::INFINITY,
+                    FIELD_PADDING,
                 )
                 .lost_focus()
                     && ui.input(|input| input.key_pressed(egui::Key::Enter))
@@ -2663,50 +2828,41 @@ impl TockPaste {
         text_field(ui, locale.text("account"), &mut draft.account);
         if draft.preview.is_none() {
             labeled_field(ui, locale.text("base32_secret"), |ui| {
-                sensitive_input(ui, &mut draft.input, "", true, f32::INFINITY);
+                sensitive_input(ui, &mut draft.input, "", true, FIELD_PADDING);
             });
         }
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(locale.text("record_advanced"))
-            .default_open(draft.preview.is_some())
-            .show(ui, |ui| {
-                text_field(ui, locale.text("record_title"), &mut draft.title);
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("algorithm")
-                        .selected_text(draft.parameters.algorithm.label())
-                        .show_ui(ui, |ui| {
-                            for algorithm in [Algorithm::Sha1, Algorithm::Sha256, Algorithm::Sha512]
-                            {
-                                ui.selectable_value(
-                                    &mut draft.parameters.algorithm,
-                                    algorithm,
-                                    algorithm.label(),
-                                );
-                            }
-                        });
-                    egui::ComboBox::from_id_salt("digits")
-                        .selected_text(
-                            Message::new("otp_digits")
-                                .with("digits", draft.parameters.digits)
-                                .render(locale)
-                                .as_ref(),
-                        )
-                        .show_ui(ui, |ui| {
-                            for digits in [6, 8] {
-                                ui.selectable_value(
-                                    &mut draft.parameters.digits,
-                                    digits,
-                                    digits.to_string(),
-                                );
-                            }
-                        });
-                    ui.add(
-                        egui::DragValue::new(&mut draft.parameters.period)
-                            .range(5..=300)
-                            .suffix(locale.text("seconds_suffix")),
-                    );
-                });
+        let expanded = draft.advanced;
+        if disclosure(ui, locale.text("record_advanced"), expanded) {
+            draft.advanced = !draft.advanced;
+        }
+        if expanded {
+            text_field(ui, locale.text("record_title"), &mut draft.title);
+            ui.horizontal_wrapped(|ui| {
+                let algorithms = [Algorithm::Sha1, Algorithm::Sha256, Algorithm::Sha512]
+                    .map(|v| Item::option(v, v.label(), v == draft.parameters.algorithm));
+                if let Some(new) =
+                    menu::dropdown(ui, draft.parameters.algorithm.label(), &algorithms, 116.0)
+                {
+                    draft.parameters.algorithm = new;
+                }
+                let digits = [
+                    Item::option(6, "6", draft.parameters.digits == 6),
+                    Item::option(8, "8", draft.parameters.digits == 8),
+                ];
+                let label = Message::new("otp_digits")
+                    .with("digits", draft.parameters.digits)
+                    .render(locale);
+                if let Some(new) = menu::dropdown(ui, &label, &digits, 116.0) {
+                    draft.parameters.digits = new;
+                }
+                ui.add(
+                    egui::DragValue::new(&mut draft.parameters.period)
+                        .range(5..=300)
+                        .suffix(locale.text("seconds_suffix")),
+                );
             });
+        }
         false
     }
 
@@ -2751,7 +2907,7 @@ impl TockPaste {
                 root,
                 quick_id(),
                 &format!("TockPaste · {}", locale.text("quick_panel")),
-                [500.0, self.quick_height()],
+                [480.0, self.quick_height()],
             )
             .with_always_on_top(),
         )
@@ -2781,6 +2937,10 @@ impl TockPaste {
             let starting_hello = self.try_quick_hello(ctx, owner_ready);
             #[cfg(not(windows))]
             let starting_hello = false;
+            if native {
+                self.quick_frame
+                    .paint_shell(ctx, self.preferences.transparency);
+            }
             if starting_hello || self.hello_pending(true) {
                 if native {
                     egui::CentralPanel::default().show(ctx, |ui| {
@@ -2789,8 +2949,11 @@ impl TockPaste {
                 }
             } else if native {
                 egui::CentralPanel::default()
-                    .frame(Frame::central_panel(&ctx.style()).inner_margin(Margin::same(INSET)))
-                    .show(ctx, |ui| self.quick_content(ui));
+                    .frame(Frame::new().inner_margin(Margin::same(INSET)))
+                    .show(ctx, |ui| {
+                        self.quick_frame.fade_in(ui);
+                        self.quick_content(ui);
+                    });
             } else {
                 let outcome = egui::Modal::new(egui::Id::new("quick-embedded")).show(ctx, |ui| {
                     ui.set_width(395.0);
@@ -2836,6 +2999,14 @@ impl TockPaste {
         false
     }
 
+    fn open_quick_settings(&mut self, ctx: &egui::Context) {
+        self.close_quick();
+        self.platform.cancel_hotkey_capture();
+        self.page = Page::Settings;
+        self.flash = None;
+        self.show_root(ctx);
+    }
+
     fn quick_content(&mut self, ui: &mut Ui) {
         let locale = self.locale();
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -2861,10 +3032,17 @@ impl TockPaste {
         }
         if self.path.is_none() {
             caption(ui, locale.text("quick_needs_vault"));
-            if primary(ui, locale.text("open_app")).clicked() {
-                self.show_root(ui.ctx());
-                self.close_quick();
-            }
+            ui.horizontal(|ui| {
+                if primary(ui, locale.text("open_app")).clicked() {
+                    self.show_root(ui.ctx());
+                    self.close_quick();
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icon_button(ui, ActionIcon::Settings, locale.text("settings")).clicked() {
+                        self.open_quick_settings(ui.ctx());
+                    }
+                });
+            });
             return;
         }
         if self.quick_vault().is_none() {
@@ -2874,11 +3052,7 @@ impl TockPaste {
                 window::app_mark(ui, 36.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.label(
-                        RichText::new(locale.text("quick_unlock"))
-                            .size(18.0)
-                            .strong(),
-                    );
+                    ui.label(RichText::new(locale.text("quick_unlock")).font(semibold(17.0)));
                     if let Some(path) = &self.path {
                         caption(ui, file_label(path));
                     }
@@ -2898,10 +3072,12 @@ impl TockPaste {
             if let Some(message) = &quick.error {
                 error(ui, message, locale);
             }
-            ui.separator();
-            let submit = ui
+            let (submit, settings) = ui
                 .horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let settings =
+                            icon_button(ui, ActionIcon::Settings, locale.text("settings"))
+                                .clicked();
                         let clicked = ui
                             .add_enabled(
                                 !busy && !quick.password.value.is_empty(),
@@ -2914,12 +3090,14 @@ impl TockPaste {
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             caption(ui, locale.text("quick_close_hint"));
                         });
-                        clicked
+                        (clicked, settings)
                     })
                     .inner
                 })
                 .inner;
-            if (enter || submit) && !busy && !quick.password.value.is_empty() {
+            if settings {
+                self.open_quick_settings(ui.ctx());
+            } else if (enter || submit) && !busy && !quick.password.value.is_empty() {
                 self.quick_unlock(ui.ctx());
             }
             return;
@@ -2979,13 +3157,8 @@ impl TockPaste {
         }
         let max_height = (ui.available_height() - QUICK_FOOTER_HEIGHT - QUICK_SECTION_GAP).max(0.0);
         ui.scope(|ui| {
-            ui.spacing_mut().scroll = egui::style::ScrollStyle {
-                bar_width: 5.0,
-                bar_inner_margin: 8.0,
-                ..egui::style::ScrollStyle::solid()
-            };
             let visuals = ui.visuals_mut();
-            let fill = window::background(visuals.dark_mode);
+            let fill = visuals.panel_fill;
             let muted = visuals.weak_text_color();
             visuals.extreme_bg_color = Color32::TRANSPARENT;
             visuals.widgets.inactive.bg_fill = fill.lerp_to_gamma(muted, 0.42);
@@ -3029,13 +3202,10 @@ impl TockPaste {
                     }
                 });
         });
-        let (copy, close) = quick_controls(ui, !rows.is_empty(), locale);
-        if copy.clicked() {
-            choice = rows.get(quick.selected).copied();
-        }
+        let settings = quick_controls(ui, !rows.is_empty(), locale);
         self.quick = Some(quick);
-        if close.clicked() || (close.has_focus() && keys.contains(&egui::Key::Enter)) {
-            self.close_quick();
+        if settings.clicked() || (settings.has_focus() && keys.contains(&egui::Key::Enter)) {
+            self.open_quick_settings(ui.ctx());
         } else if let Some(index) = choice
             && !waiting
         {
@@ -3080,6 +3250,204 @@ fn apply_quick_keys(selected: &mut usize, count: usize, keys: &[egui::Key]) -> O
 #[cfg(test)]
 mod qr_tests {
     use super::*;
+
+    #[test]
+    fn compact_link_form_fits_between_tabs_and_actions() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let locale = Locale::from_code("ru");
+        let mut draft = RecordDraft::new();
+        draft.source = ImportSource::Link;
+        let size = Vec2::from(record_dialog_size(&draft));
+        let mut dialog = Dialog::Record(Box::new(draft));
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let _ = ctx.run(input, |ctx| {
+                window::title_bar(ctx, locale, locale.text("new_record"), false, true, |_| {});
+                egui::TopBottomPanel::bottom("actions")
+                    .frame(dialog_panel(ctx, true))
+                    .show(ctx, |ui| {
+                        ui.add_sized([108.0, 38.0], primary_button(ui, locale.text("review")));
+                    });
+                egui::CentralPanel::default()
+                    .frame(dialog_body_panel(ctx, &dialog))
+                    .show(ctx, |ui| {
+                        let Dialog::Record(draft) = &mut dialog else {
+                            unreachable!()
+                        };
+                        TockPaste::record_source(ui, draft, locale, false);
+                        let area =
+                            ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    TockPaste::record_fields(ui, draft, locale);
+                                });
+                        assert!(
+                            area.content_size.y <= area.inner_rect.height(),
+                            "scrollbar at scale {scale}"
+                        );
+                    });
+            });
+        }
+    }
+
+    #[test]
+    fn camera_connection_group_is_centered_in_the_preview() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        for locale in Locale::available() {
+            let screen =
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(CAMERA_WIDTH, 266.0));
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ctx, |ui| camera_connecting(ui, screen.height(), locale));
+                },
+            );
+            let label = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == locale.text("camera_connecting") => {
+                        Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let group = label.with_min_x(label.left() - 24.0 - 10.0);
+            assert!(group.center().distance(screen.center()) <= 1.0);
+        }
+    }
+
+    #[test]
+    fn eye_inside_the_input_toggles_only_the_requested_field() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut fields = [PasswordEntry::default(), PasswordEntry::default()];
+        let locale = Locale::from_code("ru");
+        let mut render = |events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.set_width(400.0);
+                        for field in &mut fields {
+                            assert!(!password(ui, field, "Password", &mut false, locale));
+                        }
+                    });
+                },
+            )
+        };
+        let output = render(Vec::new());
+        let eye = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == ActionIcon::Eye.glyph().to_string() => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .nth(1)
+            .unwrap();
+        for pressed in [true, false] {
+            let _ = render(vec![
+                egui::Event::PointerMoved(eye),
+                egui::Event::PointerButton {
+                    pos: eye,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(!fields[0].reveal);
+        assert!(fields[1].reveal);
+    }
+
+    #[test]
+    fn new_record_tabs_resize_vertically_and_keep_advanced_state() {
+        let mut draft = RecordDraft::new();
+        let manual = record_dialog_size(&draft);
+        draft.advanced = true;
+        let expanded = record_dialog_size(&draft);
+        draft.source = ImportSource::Link;
+        let link = record_dialog_size(&draft);
+        draft.source = ImportSource::Qr;
+        let qr = record_dialog_size(&draft);
+        draft.source = ImportSource::Manual;
+        assert_eq!(record_dialog_size(&draft), expanded);
+        assert!(expanded[1] >= manual[1] + 120.0);
+        assert!(link[1] < 300.0);
+        for size in [expanded, link, qr] {
+            assert_eq!(size[0], manual[0]);
+        }
+    }
+
+    #[test]
+    fn camera_uses_the_full_content_width_at_the_original_aspect_ratio() {
+        let ctx = egui::Context::default();
+        for [w, h] in [[1280, 720], [320, 240]] {
+            let texture = ctx.load_texture(
+                "sample",
+                egui::ColorImage::filled([w, h], Color32::BLACK),
+                egui::TextureOptions::LINEAR,
+            );
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(CAMERA_WIDTH, 450.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ctx, |ui| {
+                            qr_preview(
+                                ui,
+                                &QrImport::default(),
+                                Some(&texture),
+                                Locale::from_code("ru"),
+                            );
+                        });
+                },
+            );
+            let preview = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill_texture_id() == texture.id() => Some(r.rect),
+                    _ => None,
+                })
+                .unwrap();
+            assert!((preview.width() - CAMERA_WIDTH).abs() <= 1.0);
+            assert!((preview.height() - CAMERA_WIDTH * h as f32 / w as f32).abs() <= 1.0);
+            assert!(
+                !output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(_)))
+            );
+        }
+    }
 
     #[test]
     fn camera_preview_and_error_fit_above_the_dialog_footer() {
@@ -3134,7 +3502,14 @@ mod qr_tests {
 mod quick_tests {
     use super::*;
     use crate::app::{MainFocus, Quick};
+    use crate::preferences::Appearance;
     use egui::{Event, Key, Modifiers};
+
+    fn test_context() -> egui::Context {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        ctx
+    }
 
     fn sample_record(service: &str) -> Record {
         Record::from_base32(
@@ -3194,6 +3569,133 @@ mod quick_tests {
     }
 
     #[test]
+    fn record_scrollbar_keeps_its_own_space_on_hover() {
+        let ctx = test_context();
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let render = |events| {
+            let mut area = egui::Rect::NOTHING;
+            let mut rows = egui::Rect::NOTHING;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        area = ui.available_rect_before_wrap();
+                        record_scroll_area().show(ui, |ui| {
+                            rows = RecordRows::allocate(ui, 34).rect(0);
+                        });
+                    });
+                },
+            );
+            (area, rows)
+        };
+        render(vec![]);
+        let (area, before) = render(vec![]);
+        let pointer = area.right_top() + egui::vec2(-4.0, 10.0);
+        let (_, after) = render(vec![egui::Event::PointerMoved(pointer)]);
+        assert_eq!(before, after);
+        assert!(area.right() - after.right() >= 15.0);
+    }
+
+    #[test]
+    fn record_columns_share_the_full_height_with_a_consistent_gap() {
+        let ctx = test_context();
+        for size in [
+            egui::vec2(720.0, 490.0),
+            egui::vec2(920.0, 604.0),
+            egui::vec2(1100.0, 720.0),
+        ] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let bounds = ui.available_rect_before_wrap();
+                        record_columns(ui, |columns| {
+                            let list = columns[0].max_rect();
+                            let detail = columns[1].max_rect();
+                            assert_eq!(list.y_range(), bounds.y_range());
+                            assert_eq!(detail.y_range(), bounds.y_range());
+                            assert_eq!(detail.left() - list.right(), 12.0);
+                            assert!(list.width() < detail.width());
+                            assert!(list.width() >= 300.0);
+                        });
+                    });
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn record_detail_keeps_codes_masked_at_minimum_window_size() {
+        let ctx = test_context();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720.0, 490.0));
+        for digits in [6, 8] {
+            let record = Record::from_base32(
+                "Example",
+                "test@example.com",
+                "",
+                "JBSWY3DPEHPK3PXP",
+                tockpaste_core::Parameters {
+                    digits,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            for locale in Locale::available() {
+                let clock = RecordClock {
+                    unix_seconds: Some(11),
+                    locale,
+                };
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.set_width(300.0);
+                            record_detail(ui, &record, clock, false);
+                        });
+                    },
+                );
+                let text: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(text.contains(&locale.text("copy_code")));
+                assert!(text.contains(&locale.text("parameters")));
+                assert!(
+                    !text
+                        .iter()
+                        .any(|label| label.contains(record.code_at(11).as_str()))
+                );
+                assert_eq!(
+                    output
+                        .shapes
+                        .iter()
+                        .filter(|s| matches!(&s.shape,
+                    egui::Shape::Circle(c) if (c.radius - 4.3).abs() < 0.01))
+                        .count(),
+                    usize::from(digits)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn both_record_row_layouts_show_the_countdown_across_code_renewal() {
         let record = Record::from_base32(
             "Example",
@@ -3206,7 +3708,7 @@ mod quick_tests {
             },
         )
         .unwrap();
-        let ctx = egui::Context::default();
+        let ctx = test_context();
         for (now, locale, label) in [(44, "ru", "1с"), (45, "ru", "45с"), (45, "en", "45s")] {
             let clock = RecordClock {
                 unix_seconds: Some(now),
@@ -3239,7 +3741,7 @@ mod quick_tests {
 
     #[test]
     fn only_the_grip_drags_and_nearby_records_slide_into_place() {
-        let ctx = egui::Context::default();
+        let ctx = test_context();
         let records = [
             sample_record("First"),
             sample_record("Second"),
@@ -3327,7 +3829,7 @@ mod quick_tests {
         let pitch = ROW_HEIGHT + ROW_GAP;
 
         for down in [true, false] {
-            let ctx = egui::Context::default();
+            let ctx = test_context();
             let source = if down { 0 } else { records.len() - 2 };
             let mut selected = source;
             let mut time = 0.0;
@@ -3428,18 +3930,44 @@ mod quick_tests {
     }
 
     #[test]
+    fn palettes_update_both_modes_and_child_window_icons() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut images = std::collections::HashSet::new();
+        for palette in Palette::ALL {
+            apply_palette(&ctx, palette);
+            assert_eq!(Palette::current(&ctx), palette);
+            let icon = palette.icon();
+            assert_eq!((icon.width, icon.height), (256, 256));
+            assert!(images.insert(icon.rgba.clone()));
+            let child = window::child_viewport(&ctx, quick_id(), "Quick", [480.0, 240.0]);
+            assert!(std::sync::Arc::ptr_eq(&icon, &child.icon.unwrap()));
+            for (mode, dark) in [(Appearance::Dark, true), (Appearance::Light, false)] {
+                mode.apply(&ctx);
+                let colors = palette.colors(dark);
+                let visuals = &ctx.style().visuals;
+                assert_eq!(visuals.panel_fill, colors.background);
+                assert_eq!(visuals.window_fill, colors.surface);
+                assert_eq!(visuals.text_color(), colors.text);
+                assert_eq!(visuals.weak_text_color(), colors.muted);
+                assert_eq!(visuals.selection.stroke.color, colors.accent);
+            }
+        }
+    }
+
+    #[test]
     fn switching_appearance_updates_the_window_and_input_palette() {
         let ctx = egui::Context::default();
         configure_style(&ctx);
         Appearance::Dark.apply(&ctx);
         let dark = &ctx.style().visuals;
         assert!(dark.dark_mode);
-        assert_eq!(dark.panel_fill, window::background(true));
+        assert_eq!(dark.panel_fill, Palette::Sand.colors(true).background);
         assert_ne!(dark.extreme_bg_color, dark.panel_fill);
         Appearance::Light.apply(&ctx);
         let light = &ctx.style().visuals;
         assert!(!light.dark_mode);
-        assert_eq!(light.panel_fill, window::background(false));
+        assert_eq!(light.panel_fill, Palette::Sand.colors(false).background);
     }
 
     #[test]
@@ -3466,7 +3994,7 @@ mod quick_tests {
                 });
             });
             let labels = if main_query.is_empty() {
-                [search_hint, "Поиск по сервису или аккаунту"]
+                [search_hint, "Сервис или аккаунт"]
             } else {
                 [main_query, quick_query]
             };
@@ -3522,6 +4050,99 @@ mod quick_tests {
             pressed: true,
             repeat: false,
             modifiers,
+        }
+    }
+
+    #[test]
+    fn quick_settings_opens_the_main_window_without_unlocking_a_vault() {
+        let ctx = egui::Context::default();
+        let preferences = crate::preferences::Preferences {
+            show_tray_icon: false,
+            hotkey: String::new(),
+            last_file: Some("example.tockpaste".into()),
+            ..Default::default()
+        };
+        let mut app = TockPaste::new(&ctx, preferences);
+        app.dialog = None;
+        for path in [Some("example.tockpaste".into()), None] {
+            app.path = path;
+            app.page = Page::Entries;
+            app.quick = Some(Quick::default());
+            let mut render = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        events,
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(480.0, app.quick_height()),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.quick_content(ui));
+                    },
+                )
+            };
+            let output = render(Vec::new());
+            let gear = ActionIcon::Settings.glyph().to_string();
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == gear => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("settings button");
+            let click = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            render(vec![Event::PointerMoved(pos), click(true)]);
+            let output = render(vec![click(false)]);
+            assert!(app.page == Page::Settings);
+            assert!(app.quick.is_none() && app.vault.is_none());
+            assert!(
+                output.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::Visible(true))
+            );
+        }
+    }
+
+    #[test]
+    fn quick_footer_keeps_settings_accessible_with_or_without_results() {
+        let ctx = test_context();
+        for locale in Locale::available() {
+            for can_copy in [false, true] {
+                let mut settings = egui::Rect::NOTHING;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(411.0, QUICK_FOOTER_HEIGHT + 16.0),
+                    )),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let bounds = ui.available_rect_before_wrap();
+                        let button = quick_controls(ui, can_copy, locale);
+                        assert!(button.enabled() && button.sense.senses_click());
+                        settings = button.rect;
+                        assert!(bounds.expand(1.0).contains_rect(settings));
+                    });
+                });
+                for hint in ["Enter", locale.text("copy_code")] {
+                    let label = output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == hint => Some(text),
+                        _ => None,
+                    });
+                    assert!(label.unwrap().visual_bounding_rect().right() < settings.left());
+                }
+            }
         }
     }
 

@@ -33,9 +33,25 @@ fn load_catalogs(directory: Option<&Path>) -> Catalogs {
             LEGACY_LANGUAGE.into(),
             builtin(include_str!("../locales/ru.json")),
         ),
+        ("be".into(), builtin(include_str!("../locales/be.json"))),
         ("de".into(), builtin(include_str!("../locales/de.json"))),
-        ("pl".into(), builtin(include_str!("../locales/pl.json"))),
+        ("es".into(), builtin(include_str!("../locales/es.json"))),
+        ("fr".into(), builtin(include_str!("../locales/fr.json"))),
+        ("it".into(), builtin(include_str!("../locales/it.json"))),
+        ("ja".into(), builtin(include_str!("../locales/ja.json"))),
         ("kk".into(), builtin(include_str!("../locales/kk.json"))),
+        ("ko".into(), builtin(include_str!("../locales/ko.json"))),
+        ("pl".into(), builtin(include_str!("../locales/pl.json"))),
+        (
+            "pt-br".into(),
+            builtin(include_str!("../locales/pt-br.json")),
+        ),
+        ("tr".into(), builtin(include_str!("../locales/tr.json"))),
+        ("uk".into(), builtin(include_str!("../locales/uk.json"))),
+        (
+            "zh-cn".into(),
+            builtin(include_str!("../locales/zh-cn.json")),
+        ),
     ]);
     if let Some(directory) = directory
         && let Ok(files) = fs::read_dir(directory)
@@ -138,10 +154,10 @@ fn catalogs() -> &'static Catalogs {
     })
 }
 
-fn match_system_language<'a>(
-    catalogs: &'a Catalogs,
+fn match_system_language(
+    catalogs: &Catalogs,
     preferences: impl IntoIterator<Item = impl AsRef<str>>,
-) -> &'a str {
+) -> &str {
     for preference in preferences {
         let tag = preference
             .as_ref()
@@ -155,6 +171,13 @@ fn match_system_language<'a>(
         loop {
             if let Some((code, _)) = catalogs.get_key_value(candidate) {
                 return code;
+            }
+            // Match simplified Chinese without claiming traditional Chinese locales.
+            if matches!(candidate, "zh-hans" | "zh-sg") || tag == "zh" {
+                return "zh-cn";
+            }
+            if tag == "pt" || candidate == "pt-latn-br" {
+                return "pt-br";
             }
             let Some((parent, _)) = candidate.rsplit_once('-') else {
                 break;
@@ -328,7 +351,10 @@ mod tests {
         let english = &catalogs["en"].messages;
         assert_eq!(
             catalogs.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["de", "en", "kk", "pl", "ru"]
+            [
+                "be", "de", "en", "es", "fr", "it", "ja", "kk", "ko", "pl", "pt-br", "ru", "tr",
+                "uk", "zh-cn"
+            ]
         );
         for (code, catalog) in &catalogs {
             assert!(english.keys().eq(catalog.messages.keys()), "{code}");
@@ -344,6 +370,7 @@ mod tests {
     fn bundled_fonts_cover_every_builtin_translation() {
         let catalogs = load_catalogs(None);
         let ctx = eframe::egui::Context::default();
+        ctx.set_fonts(crate::views::icons::bundled_fonts("en"));
         let _ = ctx.run(Default::default(), |ctx| {
             ctx.fonts_mut(|fonts| {
                 let font = eframe::egui::FontId::default();
@@ -366,14 +393,34 @@ mod tests {
         );
         assert_eq!(match_system_language(&catalogs, ["de-AT", "pl-PL"]), "de");
         assert_eq!(
-            match_system_language(&catalogs, ["fr-FR", "pl_PL.UTF-8"]),
+            match_system_language(&catalogs, ["nl-NL", "pl_PL.UTF-8"]),
             "pl"
         );
         assert_eq!(
             match_system_language(&catalogs, ["kk-Cyrl-KZ", "ru-RU"]),
             "kk"
         );
-        assert_eq!(match_system_language(&catalogs, ["fr-FR", "it-IT"]), "en");
+        for (tag, code) in [
+            ("be_BY.UTF-8", "be"),
+            ("es-MX", "es"),
+            ("fr-FR", "fr"),
+            ("it-IT", "it"),
+            ("ja-JP", "ja"),
+            ("ko-KR", "ko"),
+            ("pt_BR.UTF-8", "pt-br"),
+            ("pt-Latn-BR", "pt-br"),
+            ("pt", "pt-br"),
+            ("tr-TR", "tr"),
+            ("uk-UA", "uk"),
+            ("zh_CN.UTF-8", "zh-cn"),
+            ("zh-Hans-SG", "zh-cn"),
+            ("zh-SG", "zh-cn"),
+            ("zh", "zh-cn"),
+        ] {
+            assert_eq!(match_system_language(&catalogs, [tag, "ru"]), code, "{tag}");
+        }
+        assert_eq!(match_system_language(&catalogs, ["zh-Hant-TW", "fr"]), "fr");
+        assert_eq!(match_system_language(&catalogs, ["zh-TW", "nl"]), "en");
         assert_eq!(
             match_system_language(&catalogs, std::iter::empty::<&str>()),
             "en"
@@ -384,10 +431,10 @@ mod tests {
     fn loads_partial_catalogs_and_skips_invalid_translations() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
-            directory.path().join("fr.json"),
+            directory.path().join("fr-ca.json"),
             r#"{"name":"Français","messages":{"settings":"Paramètres","record_count":"Entrées : {total}"}}"#,
         ).unwrap();
-        fs::write(directory.path().join("es.json"), "invalid json").unwrap();
+        fs::write(directory.path().join("nl.json"), "invalid json").unwrap();
         fs::write(
             directory.path().join("auto.json"),
             r#"{"name":"Override","messages":{}}"#,
@@ -399,16 +446,16 @@ mod tests {
         )
         .unwrap();
         let catalogs = load_catalogs(Some(directory.path()));
-        assert_eq!(catalogs["fr"].name, "Français");
-        assert_eq!(catalogs["fr"].messages["settings"], "Paramètres");
-        assert!(!catalogs["fr"].messages.contains_key("record_count"));
+        assert_eq!(catalogs["fr-ca"].name, "Français");
+        assert_eq!(catalogs["fr-ca"].messages["settings"], "Paramètres");
+        assert!(!catalogs["fr-ca"].messages.contains_key("record_count"));
         assert!(
             catalogs[FALLBACK_LANGUAGE]
                 .messages
                 .contains_key("record_count")
         );
         assert_eq!(catalogs["ru"].name, "Русский");
-        assert!(!catalogs.contains_key("es"));
+        assert!(!catalogs.contains_key("nl"));
         assert!(!catalogs.contains_key(AUTO_LANGUAGE));
     }
 

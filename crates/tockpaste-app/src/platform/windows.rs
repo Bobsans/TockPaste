@@ -41,11 +41,13 @@ use windows_sys::{
 use zeroize::Zeroizing;
 
 use crate::locale::{Locale, Message};
+use crate::palette::Palette;
+use crate::preferences::Preferences;
 
 use super::Command;
 use super::windows_event_loop::repaint_hidden_window;
 use super::windows_hotkey::{Capture, Shortcut};
-use super::windows_tray::TrayIcon;
+use super::windows_tray::{TrayIcon, set_taskbar_icon};
 
 const CF_UNICODETEXT: u32 = 13;
 const WTS_SESSION_LOCK: WPARAM = 7;
@@ -110,7 +112,7 @@ pub struct Platform {
 }
 
 impl Platform {
-    pub fn new(ctx: &egui::Context, binding: &str, locale: Locale) -> Self {
+    pub fn new(ctx: &egui::Context, preferences: &Preferences, locale: Locale) -> Self {
         let wake = Arc::new(Wake {
             ctx: ctx.clone(),
             main_window: AtomicIsize::new(0),
@@ -123,12 +125,17 @@ impl Platform {
             suspended_hotkey: None,
             hotkey_error: None,
             capture: None,
-            tray: TrayIcon::new(wake.clone(), locale),
+            tray: TrayIcon::new(
+                wake.clone(),
+                locale,
+                preferences.show_tray_icon,
+                preferences.palette,
+            ),
             event_window: EventWindow::new(wake.clone()),
             copied: None,
             wake,
         };
-        if let Err(error) = platform.set_hotkey(binding) {
+        if let Err(error) = platform.set_hotkey(&preferences.hotkey) {
             platform.hotkey_error = Some(error);
         }
         platform
@@ -166,17 +173,37 @@ impl Platform {
         commands
     }
 
-    pub fn has_tray(&self) -> bool {
-        self.tray.is_some()
+    pub fn can_run_in_background(&self) -> bool {
+        // The event window handles both the shortcut and second-launch activation.
+        self.tray
+            .as_ref()
+            .is_some_and(|tray| tray.is_visible() || self.event_window.is_some())
+    }
+
+    pub fn set_tray_visible(&self, visible: bool) -> bool {
+        self.tray
+            .as_ref()
+            .is_some_and(|tray| tray.set_visible(visible))
     }
 
     pub fn bind_main_window(&self, frame: &eframe::Frame) {
         if let Ok(handle) = frame.window_handle()
             && let RawWindowHandle::Win32(handle) = handle.as_raw()
         {
-            self.wake
-                .main_window
-                .store(handle.hwnd.get(), Ordering::Relaxed);
+            let window = handle.hwnd.get();
+            if self.wake.main_window.swap(window, Ordering::Relaxed) != window {
+                set_taskbar_icon(window as HWND, Palette::current(&self.wake.ctx));
+            }
+        }
+    }
+
+    pub fn set_palette(&self, palette: Palette) {
+        let window = self.wake.main_window.load(Ordering::Relaxed) as HWND;
+        if !window.is_null() {
+            set_taskbar_icon(window, palette);
+        }
+        if let Some(tray) = &self.tray {
+            tray.set_palette(palette);
         }
     }
 
@@ -240,6 +267,12 @@ impl Platform {
     pub fn set_tray_locale(&self, locale: Locale) {
         if let Some(tray) = &self.tray {
             tray.set_locale(locale);
+        }
+    }
+
+    pub fn finish_tray_menu(&self, command: Option<Command>) {
+        if let Some(tray) = &self.tray {
+            tray.finish_menu(command);
         }
     }
 
@@ -543,5 +576,31 @@ fn register_format(name: &str) -> Result<u32, Message> {
         Err(Message::new("clipboard_configure_error"))
     } else {
         Ok(format)
+    }
+}
+
+#[test]
+#[ignore = "requires an interactive Windows shell"]
+fn native_tray_visibility_roundtrip() {
+    let prefs = Preferences {
+        show_tray_icon: false,
+        hotkey: String::new(),
+        ..Default::default()
+    };
+    let platform = Platform::new(&egui::Context::default(), &prefs, Locale::from_code("ru"));
+    let tray = platform.tray.as_ref().expect("tray window");
+    assert!(!tray.is_visible());
+    assert!(platform.can_run_in_background());
+    platform.set_palette(Palette::Orbit);
+    assert!(!tray.is_visible());
+    for visible in [true, false, true, false] {
+        assert!(platform.set_tray_visible(visible));
+        platform.set_palette(if visible {
+            Palette::Layers
+        } else {
+            Palette::Spark
+        });
+        assert_eq!(tray.is_visible(), visible);
+        assert!(platform.can_run_in_background());
     }
 }

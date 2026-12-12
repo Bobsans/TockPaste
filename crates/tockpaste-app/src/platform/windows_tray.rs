@@ -3,26 +3,32 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 
+use crate::views::icons::{ActionIcon, FONT};
+use ab_glyph::{Font, FontRef};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLOR_MENUTEXT, CreateDIBSection, DIB_RGB_COLORS,
+            DeleteObject, GetSysColor, HBITMAP,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi},
             Shell::{
-                NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETFOCUS,
-                NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+                NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+                NIM_SETFOCUS, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
                 Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
                 DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, HICON,
-                HMENU, IMAGE_ICON, LoadImageW, MF_SEPARATOR, MF_STRING, PostMessageW,
-                RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
-                SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, TPM_BOTTOMALIGN,
-                TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP,
-                WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
-                WS_EX_TOOLWINDOW,
+                HMENU, ICON_BIG, IMAGE_ICON, LR_SHARED, LoadImageW, MENUITEMINFOW, MF_SEPARATOR,
+                MF_STRING, MIIM_BITMAP, PostMessageW, RegisterClassW, RegisterWindowMessageW,
+                SM_CXSMICON, SM_CYSMICON, SendMessageW, SetForegroundWindow, SetMenuDefaultItem,
+                SetMenuItemInfoW, SetWindowLongPtrW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+                TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
+                WM_NULL, WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -30,15 +36,15 @@ use windows_sys::{
 };
 
 use crate::locale::Locale;
+use crate::palette::Palette;
 
 use super::Command;
 use super::windows::Wake;
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const KEYBOARD_SELECT: u32 = NIN_SELECT + 1;
-const APP_ICON_RESOURCE: u16 = 1;
 const MENU_ITEMS: [(usize, &str, Option<Command>); 6] = [
-    (1, "open", Some(Command::Open)),
+    (1, "tray_open", Some(Command::Open)),
     (3, "lock", Some(Command::Lock)),
     (0, "", None),
     (5, "about", Some(Command::About)),
@@ -60,8 +66,9 @@ pub struct TrayIcon {
 struct TrayState {
     wake: Arc<Wake>,
     commands: RefCell<Vec<Command>>,
-    icon: Icon,
+    icon: RefCell<Icon>,
     taskbar_created: u32,
+    visible: Cell<bool>,
     version_four: Cell<bool>,
     menu_open: Cell<bool>,
     unlocked: Cell<bool>,
@@ -69,12 +76,13 @@ struct TrayState {
 }
 
 impl TrayIcon {
-    pub fn new(wake: Arc<Wake>, locale: Locale) -> Option<Self> {
+    pub fn new(wake: Arc<Wake>, locale: Locale, visible: bool, palette: Palette) -> Option<Self> {
         let state = Box::new(TrayState {
             wake,
             commands: RefCell::default(),
-            icon: Icon::new()?,
+            icon: RefCell::new(Icon::new(palette)?),
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+            visible: Cell::new(false),
             version_four: Cell::new(false),
             menu_open: Cell::new(false),
             unlocked: Cell::new(false),
@@ -119,7 +127,26 @@ impl TrayIcon {
                 (&*tray.state as *const TrayState) as isize,
             );
         }
-        tray.state.register(window).then_some(tray)
+        tray.set_visible(visible).then_some(tray)
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.state.visible.get()
+    }
+
+    pub fn set_visible(&self, visible: bool) -> bool {
+        if self.is_visible() == visible {
+            return true;
+        }
+        let success = if visible {
+            self.state.register(self.window)
+        } else {
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &self.state.icon_data(self.window)) != 0 }
+        };
+        if success {
+            self.state.visible.set(visible);
+        }
+        success
     }
 
     pub fn take_commands(&self) -> Vec<Command> {
@@ -133,15 +160,38 @@ impl TrayIcon {
         self.state.locale.set(locale);
     }
 
+    pub fn set_palette(&self, palette: Palette) {
+        let Some(icon) = Icon::new(palette) else {
+            return;
+        };
+        // Keep the new icon even while hidden or while Explorer is restarting.
+        let _previous = self.state.icon.replace(icon);
+        if self.is_visible() {
+            let mut data = self.state.icon_data(self.window);
+            data.uFlags = NIF_ICON;
+            if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+                self.state.register(self.window);
+            }
+        }
+    }
+
     pub fn set_unlocked(&self, unlocked: bool) {
         self.state.unlocked.set(unlocked);
+    }
+
+    pub fn finish_menu(&self, command: Option<Command>) {
+        if let Some(command) = command {
+            self.state.dispatch(command);
+        } else {
+            unsafe { Shell_NotifyIconW(NIM_SETFOCUS, &self.state.icon_data(self.window)) };
+        }
     }
 }
 
 impl Drop for TrayIcon {
     fn drop(&mut self) {
+        self.set_visible(false);
         unsafe {
-            Shell_NotifyIconW(NIM_DELETE, &self.state.icon_data(self.window));
             SetWindowLongPtrW(self.window, GWLP_USERDATA, 0);
             DestroyWindow(self.window);
         }
@@ -156,7 +206,7 @@ impl TrayState {
             uID: 1,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_SHOWTIP | NIF_TIP,
             uCallbackMessage: TRAY_CALLBACK,
-            hIcon: self.icon.0,
+            hIcon: self.icon.borrow().0,
             ..Default::default()
         };
         for (destination, source) in data.szTip.iter_mut().zip("TockPaste".encode_utf16()) {
@@ -194,6 +244,14 @@ impl TrayState {
             if !self.version_four.get() || (point.x == -1 && point.y == -1) {
                 unsafe { GetCursorPos(&mut point) };
             }
+            // Preserve the OS menu in high contrast. Normally the GUI thread
+            // draws the same themed rows as the in-window menus.
+            if !crate::window::high_contrast() {
+                self.menu_open.set(false);
+                unsafe { SetForegroundWindow(window) };
+                self.dispatch(Command::TrayMenu([point.x, point.y]));
+                return;
+            }
             let command = show_menu(window, point, self.unlocked.get(), self.locale.get());
             self.menu_open.set(false);
             if let Some(command) = command {
@@ -215,7 +273,7 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     // The box is installed once and cleared before the window is destroyed.
     let state = unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const TrayState).as_ref() };
-    if let Some(state) = state {
+    if let Some(state) = state.filter(|state| state.visible.get()) {
         if message == TRAY_CALLBACK {
             state.notification(window, parameter, data);
             return 0;
@@ -228,7 +286,54 @@ unsafe extern "system" fn window_proc(
     unsafe { DefWindowProcW(window, message, parameter, data) }
 }
 
-struct PopupMenu(HMENU);
+struct PopupMenu {
+    handle: HMENU,
+    // Win32 keeps references to these bitmaps until DestroyMenu.
+    bitmaps: Vec<HBITMAP>,
+}
+
+fn menu_icon(icon: ActionIcon, size: i32) -> Option<HBITMAP> {
+    if !(1..=256).contains(&size) {
+        return None;
+    }
+    let font = FontRef::try_from_slice(FONT).ok()?;
+    let glyph = font.outline_glyph(font.glyph_id(icon.glyph()).with_scale(size as f32))?;
+    let bounds = glyph.px_bounds();
+    let left = (size - bounds.width() as i32) / 2;
+    let top = (size - bounds.height() as i32) / 2;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = null_mut();
+    let bitmap =
+        unsafe { CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
+    if bitmap.is_null() || bits.is_null() {
+        return None;
+    }
+    // A top-down 32-bit DIB has exactly size * size tightly packed BGRA pixels.
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (size * size) as usize) };
+    pixels.fill([0; 4]);
+    let [red, green, blue, _] = unsafe { GetSysColor(COLOR_MENUTEXT) }.to_le_bytes();
+    glyph.draw(|x, y, coverage| {
+        let x = left + x as i32;
+        let y = top + y as i32;
+        if (0..size).contains(&x) && (0..size).contains(&y) {
+            pixels[(y * size + x) as usize] = [blue, green, red, 255]
+                .map(|channel| (f32::from(channel) * coverage).round() as u8);
+        }
+    });
+    Some(bitmap)
+}
 
 impl PopupMenu {
     fn new(unlocked: bool, locale: Locale) -> Option<Self> {
@@ -236,7 +341,11 @@ impl PopupMenu {
         if handle.is_null() {
             return None;
         }
-        let menu = Self(handle);
+        let mut menu = Self {
+            handle,
+            bitmaps: Vec::new(),
+        };
+        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
         for (id, label, command) in menu_items(unlocked) {
             let label: Vec<_> = locale.text(label).encode_utf16().chain([0]).collect();
             let flags = if command.is_some() {
@@ -246,7 +355,7 @@ impl PopupMenu {
             };
             if unsafe {
                 AppendMenuW(
-                    menu.0,
+                    menu.handle,
                     flags,
                     id,
                     if command.is_some() {
@@ -259,15 +368,35 @@ impl PopupMenu {
             {
                 return None;
             }
+            let icon = match command {
+                Some(Command::Open) => ActionIcon::Window,
+                Some(Command::Lock) => ActionIcon::Lock,
+                Some(Command::About) => ActionIcon::Info,
+                Some(Command::Exit) => ActionIcon::Exit,
+                _ => continue,
+            };
+            if let Some(bitmap) = menu_icon(icon, size) {
+                menu.bitmaps.push(bitmap);
+                let item = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_BITMAP,
+                    hbmpItem: bitmap,
+                    ..Default::default()
+                };
+                unsafe { SetMenuItemInfoW(handle, id as u32, 0, &item) };
+            }
         }
-        unsafe { SetMenuDefaultItem(menu.0, MENU_ITEMS[0].0 as u32, 0) };
+        unsafe { SetMenuDefaultItem(menu.handle, MENU_ITEMS[0].0 as u32, 0) };
         Some(menu)
     }
 }
 
 impl Drop for PopupMenu {
     fn drop(&mut self) {
-        unsafe { DestroyMenu(self.0) };
+        unsafe { DestroyMenu(self.handle) };
+        for bitmap in self.bitmaps.drain(..) {
+            unsafe { DeleteObject(bitmap) };
+        }
     }
 }
 
@@ -277,7 +406,7 @@ fn show_menu(window: HWND, position: POINT, unlocked: bool, locale: Locale) -> O
         // The shell expects the menu owner to be foreground and receive a message on dismissal.
         SetForegroundWindow(window);
         let selected = TrackPopupMenuEx(
-            menu.0,
+            menu.handle,
             TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
             position.x,
             position.y,
@@ -292,16 +421,44 @@ fn show_menu(window: HWND, position: POINT, unlocked: bool, locale: Locale) -> O
         .and_then(|(_, _, command)| command)
 }
 
+fn icon_resource(palette: Palette) -> *const u16 {
+    // MAKEINTRESOURCE encodes the numeric ID from tockpaste.rc as a pointer.
+    let id: usize = match palette {
+        Palette::Sand => 1,
+        Palette::Orbit => 2,
+        Palette::Layers => 3,
+        Palette::Spark => 4,
+        Palette::Graphite => 5,
+    };
+    id as *const u16
+}
+
+pub(super) fn set_taskbar_icon(window: HWND, palette: Palette) {
+    // Winit updates ICON_SMALL. Windows owns the shared large icon for the window lifetime.
+    unsafe {
+        let icon = LoadImageW(
+            GetModuleHandleW(null()),
+            icon_resource(palette),
+            IMAGE_ICON,
+            256,
+            256,
+            LR_SHARED,
+        );
+        if !icon.is_null() {
+            SendMessageW(window, WM_SETICON, ICON_BIG as usize, icon as LPARAM);
+        }
+    }
+}
+
 struct Icon(HICON);
 
 impl Icon {
-    fn new() -> Option<Self> {
+    fn new(palette: Palette) -> Option<Self> {
         let icon = unsafe {
             let dpi = GetDpiForSystem();
             LoadImageW(
                 GetModuleHandleW(null()),
-                // MAKEINTRESOURCE encodes the numeric ID from tockpaste.rc as a pointer.
-                APP_ICON_RESOURCE as usize as *const u16,
+                icon_resource(palette),
                 IMAGE_ICON,
                 GetSystemMetricsForDpi(SM_CXSMICON, dpi),
                 GetSystemMetricsForDpi(SM_CYSMICON, dpi),
@@ -321,6 +478,30 @@ impl Drop for Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_palette_has_a_loadable_tray_icon() {
+        for palette in Palette::ALL {
+            assert!(Icon::new(palette).is_some(), "{palette:?}");
+        }
+    }
+
+    #[test]
+    fn menu_glyphs_render_at_multiple_dpi_scales() {
+        for size in [16, 20, 32] {
+            for icon in [
+                ActionIcon::Window,
+                ActionIcon::Lock,
+                ActionIcon::Info,
+                ActionIcon::Exit,
+            ] {
+                let bitmap = menu_icon(icon, size).expect("rasterized menu icon");
+                assert_ne!(unsafe { DeleteObject(bitmap) }, 0);
+            }
+        }
+        let menu = PopupMenu::new(true, Locale::from_code("ru")).unwrap();
+        assert_eq!(menu.bitmaps.len(), 4);
+    }
 
     #[test]
     fn lock_is_only_shown_for_an_unlocked_vault() {

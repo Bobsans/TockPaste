@@ -3,6 +3,7 @@
 mod app;
 mod camera;
 mod locale;
+mod palette;
 mod platform;
 mod preferences;
 mod qr_import;
@@ -10,20 +11,6 @@ mod qr_import;
 mod system_unlock;
 mod views;
 mod window;
-
-use eframe::egui;
-use std::sync::{Arc, OnceLock};
-
-fn app_icon() -> Arc<egui::IconData> {
-    static ICON: OnceLock<Arc<egui::IconData>> = OnceLock::new();
-    ICON.get_or_init(|| {
-        Arc::new(
-            eframe::icon_data::from_png_bytes(include_bytes!("../assets/tockpaste.png"))
-                .expect("embedded TockPaste icon is a valid PNG"),
-        )
-    })
-    .clone()
-}
 
 fn main() -> eframe::Result {
     #[cfg(windows)]
@@ -33,10 +20,11 @@ fn main() -> eframe::Result {
         return Ok(());
     };
 
+    let preferences = preferences::Preferences::load();
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
-        viewport: window::viewport("TockPaste")
-            .with_inner_size([1100.0, 720.0])
+        viewport: window::viewport("TockPaste", preferences.palette)
+            .with_inner_size([920.0, 604.0])
             .with_min_inner_size([720.0, 490.0]),
         centered: !cfg!(windows),
         ..Default::default()
@@ -44,6 +32,6 @@ fn main() -> eframe::Result {
     platform::run_native(
         "TockPaste",
         options,
-        Box::new(|creation| Ok(Box::new(app::Desktop::new(&creation.egui_ctx)))),
+        Box::new(move |creation| Ok(Box::new(app::Desktop::new(&creation.egui_ctx, preferences)))),
     )
 }
