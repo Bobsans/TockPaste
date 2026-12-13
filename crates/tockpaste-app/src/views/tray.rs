@@ -41,7 +41,19 @@ fn items(locale: Locale, unlocked: bool) -> Vec<Item<'static, Command>> {
             locale.text("lock"),
         ));
     }
-    list.push(Item::new(Command::About, ActionIcon::Info, locale.text("about")).group());
+    list.push(
+        Item::new(
+            Command::Settings,
+            ActionIcon::Settings,
+            locale.text("settings"),
+        )
+        .group(),
+    );
+    list.push(Item::new(
+        Command::About,
+        ActionIcon::Info,
+        locale.text("about"),
+    ));
     list.push(Item::new(
         Command::Exit,
         ActionIcon::Exit,
@@ -133,6 +145,7 @@ mod tests {
                 unlocked
             );
             assert!(matches!(list[0].value, Command::Open));
+            assert!(list.iter().any(|i| matches!(i.value, Command::Settings)));
             assert!(matches!(list.last().unwrap().value, Command::Exit));
         }
     }

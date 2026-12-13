@@ -190,7 +190,7 @@
     "camera_frame_lost": "The camera feed was lost",
     "camera_format_error": "The camera image format is unsupported",
     "camera_not_supported": "On this platform, QR codes can be imported from a file",
-    "shortcut_windows_only": "The global shortcut is available in the Windows build",
+    "shortcut_set": "Set shortcut",
     "clipboard_unavailable": "The clipboard is unavailable",
     "clipboard_copy_error": "Could not copy the code",
     "shortcut_unavailable": "Global shortcuts are unavailable",

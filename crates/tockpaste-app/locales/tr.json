@@ -190,7 +190,7 @@
     "camera_frame_lost": "Kamera görüntüsü kesildi",
     "camera_format_error": "Kamera görüntü biçimi desteklenmiyor",
     "camera_not_supported": "Bu platformda QR kodları dosyadan içe aktarılabilir",
-    "shortcut_windows_only": "Genel kısayol Windows sürümünde kullanılabilir",
+    "shortcut_set": "Kısayol ata",
     "clipboard_unavailable": "Pano kullanılamıyor",
     "clipboard_copy_error": "Kod kopyalanamadı",
     "shortcut_unavailable": "Genel kısayollar kullanılamıyor",

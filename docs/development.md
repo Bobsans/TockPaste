@@ -1,39 +1,170 @@
-# Developing TockPaste
+# TockPaste developer guide
 
-## Build and run
+Start here to build TockPaste, make a change, test it on a desktop, or publish a release. Run commands from the workspace root unless a step says otherwise.
 
-Install [Rust 1.89 or later](https://rustup.rs/). On Windows, use the MSVC toolchain. On Linux, camera support requires `libclang` and the V4L2 headers. On Ubuntu, install `libclang-dev` and `linux-libc-dev`.
+[Setup](#setup) · [Code map](#code-map) · [Development workflow](#development-workflow) · [Assets and translations](#assets-and-translations) · [Testing](#testing) · [Release process](#release-process)
+
+## Setup
+
+Install [Rust](https://rustup.rs/) with Cargo and rustfmt. The [workspace manifest](../Cargo.toml) declares Rust 1.89 as the minimum and uses edition 2024. The [CI workflow](../.github/workflows/ci.yml) defines the build targets and packaging steps.
+
+- **Windows x64** uses `x86_64-pc-windows-msvc`. Install the MSVC C++ build tools and Windows SDK. The build script embeds the application icons from the Windows resource file.
+- **Linux x64** uses `x86_64-unknown-linux-gnu`. Install a C toolchain, `libclang`, and V4L2 headers for camera support. On Ubuntu, use `sudo apt install build-essential libclang-dev linux-libc-dev`. For X11 or XWayland windows, install `libxkbcommon-x11-0`. See [Linux desktop testing](#linux-desktop-testing) for the native Wayland case.
+- **macOS on Apple Silicon** uses `aarch64-apple-darwin`. Install the Xcode command line tools. The [build script](../crates/tockpaste-app/build.rs) embeds [Info.plist](../crates/tockpaste-app/Info.plist) in the executable. CI builds the application bundle separately.
 
 ```sh
 git clone https://github.com/Bobsans/TockPaste.git
 cd TockPaste
-cargo run --locked --release -p tockpaste-app
-cargo test --locked --workspace
+cargo check --locked --workspace
+cargo run --locked -p tockpaste-app --bin tockpaste
 ```
 
-On Windows, `pwsh -File .\tools\build-windows.ps1` builds the x64 executable and copies it to `dist\tockpaste.exe`.
+For an optimized build, run `cargo build --locked --release -p tockpaste-app --bin tockpaste`. The executable is in `target/release/` unless you specify a target triple or change Cargo’s target directory.
 
-### Test Linux desktop integration
+On Windows, `pwsh -File .\tools\build-windows.ps1` runs the [Windows build script](../tools/build-windows.ps1) and copies the executable to `dist\tockpaste.exe`. Close a running copy before replacing it.
 
-On a minimal Ubuntu installation, install `libxkbcommon-x11-0` for X11 or XWayland. Check the session type with `echo "$XDG_SESSION_TYPE"`. Use a separate test vault for each session.
+### Package Linux x64
 
-1. On X11, switch to another application and press `Ctrl+Alt+O`. Change the shortcut in TockPaste, restart the app, and test the new binding with Num Lock both on and off.
-2. On Wayland, confirm the system shortcut and test it from a native Wayland application. If the portal is unavailable, assign `/full/path/to/tockpaste --quick` in the desktop’s keyboard settings.
-3. With the tray icon active, close the main window. Open the quick panel with the shortcut, then restore the main window from the tray. Check that you can lock an unlocked vault and quit from the tray menu.
-4. Disable the tray icon in Settings. Verify that closing the main window ends the process.
-
-## Publish a release
-
-[GitHub Actions](../.github/workflows/ci.yml) runs tests and release builds on Windows x64, Linux x64, and macOS ARM64 for pull requests, pushes to `main`, and new `v<version>` tags. When all three builds for a new tag succeed, the workflow publishes one release with three archives and notes from the [changelog](../CHANGELOG.md). A suffix such as `-rc.1` marks a prerelease.
-
-1. Add user-facing changes to **Unreleased** in `CHANGELOG.md`. At release time, move them under a dated heading such as `## [0.4.0] — 2026-12-12`.
-2. Update `workspace.package.version` in `Cargo.toml` and run `cargo check --workspace` to refresh `Cargo.lock`. Link to the [Releases page](https://github.com/Bobsans/TockPaste/releases) from the README. GitHub lists the archives under Assets, so omit download tables from the README and release notes.
-3. Run `cargo test --locked --workspace`, commit the changes, and push to `main`.
-4. Create and push a matching annotated tag. For version 0.4.0, use the following commands.
+On Ubuntu x64 install `patchelf` and `libxkbcommon-x11-0`, then build the release executable and run the [Linux packaging script](../tools/package-linux.sh).
 
 ```sh
-git tag -a v0.4.0 -m "TockPaste v0.4.0"
-git push origin v0.4.0
+cargo build --locked --release -p tockpaste-app --bin tockpaste
+bash tools/package-linux.sh target/release/tockpaste target/tockpaste-linux-x64.tar.gz
 ```
 
-Check the published notes and all three archives on the [Releases page](https://github.com/Bobsans/TockPaste/releases).
+The script stages a copy of the binary and the X11 keyboard libraries with their copyright notices. Keep `libxkbcommon` and `libxkbcommon-x11` from the same package build. Mixing versions can crash the X11 keyboard initialization. Test the extracted archive on a desktop without the X11 keyboard package and keep `tockpaste-libs` alongside the executable.
+
+## Code map
+
+- [tockpaste-core](../crates/tockpaste-core/src) contains the platform-independent logic. Start in `record.rs` for record validation, search, TOTP, and URI import, `migration.rs` for Google Authenticator exports, or `storage.rs` for encryption, file locking, backups, and password changes.
+- [tockpaste-app](../crates/tockpaste-app/src) owns the desktop interface. `main.rs` configures eframe, `app.rs` coordinates application state and window events, and `views.rs` and `views/` render the UI. Window behavior lives in `window.rs` and `window/`.
+- [Application logic](../crates/tockpaste-app/src/app) groups background vault operations and Windows Hello in `jobs.rs`, record editing and import merging in `records.rs`, and quick panel sessions, copying, and toast notifications in `quick.rs`.
+- [Platform integration](../crates/tockpaste-app/src/platform) connects desktop events to the app. Windows has separate event loop, shortcut, and tray modules. On Linux, `x11.rs` handles keyboard grabs, `portal.rs` handles Wayland shortcuts, `tray.rs` serves the menu, and `quick.rs` handles `--quick` over D-Bus.
+- [Camera capture](../crates/tockpaste-app/src/camera.rs) and [QR import](../crates/tockpaste-app/src/qr_import.rs) feed decoded records into the core. [Windows Hello](../crates/tockpaste-app/src/system_unlock.rs) handles device-specific unlock.
+- [Preferences](../crates/tockpaste-app/src/preferences.rs), [localization](../crates/tockpaste-app/src/locale.rs), and [palettes](../crates/tockpaste-app/src/palette.rs) control app settings and appearance.
+
+Read the [architecture](architecture.md) for platform boundaries, the [user guide](product.md) for expected behavior, [vault and security](security.md) for the file format and threat model, and the [roadmap](roadmap.md) for planned work and acceptance criteria.
+
+## Development workflow
+
+1. Check `git status --short` before editing. Keep unrelated changes out of the commit.
+2. Keep vault and TOTP logic independent of the window system. Put platform-specific dependencies in the matching `target` section of the [app manifest](../crates/tockpaste-app/Cargo.toml). Keep expensive work off the UI thread and request a repaint when a background event arrives.
+3. Add a regression test for the behavior you change. Use fixed timestamps for TOTP and synthetic inputs for vaults and imports. Test both successful operations and cancellation or failure.
+4. Update the relevant guide and add user-visible changes under **Unreleased** in the [changelog](../CHANGELOG.md). Write code, comments, documentation, and release notes in English. Keep translated UI strings in the locale catalogs.
+5. Run the [checks](#automated-checks) and exercise affected desktop features. Record the OS, session type, test results, and anything you could not verify.
+
+### Dependencies and licenses
+
+Keep `Cargo.lock` under version control. After changing a manifest, run `cargo check --workspace` and review the lockfile diff. Use `--locked` for routine builds and tests. Inspect the dependency tree and enabled features before adding a new dependency.
+
+Enable only the features the app uses. For changes to the GUI stack, compare release binary size, quick panel startup time, and memory use. Record new system requirements and check startup on a clean installation of the target OS.
+
+```sh
+cargo tree -p tockpaste-app -e normal,build
+cargo tree -p tockpaste-app -e features
+python tools/collect-licenses.py
+cargo test --locked -p tockpaste-app embedded_catalog_matches_runtime_dependencies
+```
+
+The [license generator](../tools/collect-licenses.py) reads Cargo metadata for all three targets and writes the [embedded catalog](../crates/tockpaste-app/src/views/licenses/catalog.rs). Regenerate it when runtime dependencies change. Review new license terms and bundled notices if the generator reports an unknown license. Make any necessary changes in the generator and rerun it. Commit the generated catalog with the dependency change.
+
+## Assets and translations
+
+- **Text.** Use the [English catalog](../crates/tockpaste-app/locales/en.json) as the reference. Keep keys and named placeholders consistent across [built-in locales](../crates/tockpaste-app/locales). Check long labels, language switching, and fallback to English. See [custom translations](../README.md#languages) for external catalogs.
+- **Fonts.** When the Chinese, Japanese, or Korean text needs new glyphs, follow the source font instructions in [subset-fonts.py](../tools/subset-fonts.py). Place the three Noto Sans source fonts under `target/`, install Python’s `fonttools` package, and run `python tools/subset-fonts.py`. Check font coverage with `cargo test --locked -p tockpaste-app bundled_fonts_cover_every_builtin_translation`.
+- **Icons.** Edit the [source SVG](../crates/tockpaste-app/assets/tockpaste.svg) or the palette definitions in [render-icons.ps1](../tools/render-icons.ps1). With Inkscape installed, run `pwsh -File ./tools/render-icons.ps1`. Use `-Inkscape` for a custom executable path or `-Scheme tockpaste-orbit` to rebuild one variant. Review the PNG and multi-size ICO files in the window and tray.
+- **Screenshots.** Capture [light](screenshots/light.png) and [dark](screenshots/dark.png) views of the same sample vault in English. Keep account data fictional and codes masked. Check both images in the [README](../README.md).
+
+## Testing
+
+### Automated checks
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --workspace
+cargo test --locked --workspace
+git diff --check
+```
+
+For a faster loop, use `cargo test --locked -p tockpaste-core` for vault and TOTP changes, or `cargo test --locked -p tockpaste-app quick_tests` for quick panel behavior. Run the full workspace before a release. Some platform tests compile only on the matching OS.
+
+### Desktop checks
+
+Use a disposable vault with synthetic records. Keep real vaults, passwords, setup links, QR exports, and generated codes out of screenshots, logs, test fixtures, and issue reports. On Linux you can isolate preferences and the default vault for a single run.
+
+```sh
+XDG_DATA_HOME="$(mktemp -d)" cargo run --locked -p tockpaste-app
+```
+
+- **Vault.** Create, lock, reopen, change the master password, and restore a backup from a duplicate. Check wrong passwords, cancellation, external file changes, and both unlock modes. Verify that a vault saved on one platform opens on the others.
+- **Codes and import.** Exercise manual entry, setup links, QR images, camera input, and multipart Google Authenticator exports. Check invalid parameters, duplicates, leading zeros, and copying near a rollover. The user pastes the code manually.
+- **Interface.** Check both themes, palette updates, the minimum window size, and keyboard navigation. Test search, selection, reordering, and the quick panel while another app has focus.
+- **Windows.** Test shortcut capture, conflicts, tray visibility, second launch, Windows Hello with master password fallback, and session locking. Copy different text before the cleanup timer fires and verify that it survives. Run the interactive tray test from a desktop session with `cargo test --locked -p tockpaste-app native_tray_visibility_roundtrip -- --ignored`.
+- **macOS.** Open the packaged app on Apple Silicon. Check Control + Option + Y, shortcut reassignment, menu bar actions, Dock visibility, file dialogs, clipboard behavior, the camera permission prompt, and cancellation.
+
+### Linux desktop testing
+
+Check the session with `echo "$XDG_SESSION_TYPE"`. In a Wayland session both `DISPLAY` and `WAYLAND_DISPLAY` may be present. The window backend and the system shortcut provider are separate choices.
+
+1. **X11.** Switch to another app and press `Ctrl+Alt+Y` with a fresh profile. Rebind the shortcut, restart, and try it with Num Lock and Caps Lock enabled. Attempt to register an occupied shortcut and confirm that the previous binding still works.
+2. **Wayland.** Test with and without `libxkbcommon-x11-0`. The app should use native Wayland when XWayland lacks the keyboard library. On an X11-only system, a missing library should produce an actionable startup error. Check `ldconfig -p | grep xkbcommon` when diagnosing a launch failure.
+3. **Global shortcuts.** Confirm the binding offered by the desktop and test it from another native Wayland app. If GNOME or Budgie does not grant a binding, record a shortcut in TockPaste and verify that it survives a restart. Check that unrelated custom bindings remain intact. Test `/full/path/to/tockpaste --quick` separately. It should open the running app’s panel.
+4. **Tray.** Use a desktop with StatusNotifierItem or AppIndicator support. Close the main window, open the quick panel from the tray, dismiss it with Esc, then restore the main window. Check **Lock** with an unlocked test vault and **Quit** with the window in the background.
+5. **Window lifecycle.** Test with the main window covered or minimized. Open **Settings** and **Open TockPaste** from the tray and check that the dock icon appears with the main window. On X11 and XWayland, closing to the tray removes the icon. Opening the quick panel alone should leave it hidden. Native Wayland uses minimization.
+
+6. **Hidden tray icon.** Turn the icon off, unlock a test vault in session mode, and close the main window. Check that the process stays alive and the shortcut opens directly to search. Start TockPaste normally again and verify that it restores the same window. Choose **Quit** in the vault menu, then run `tockpaste --quick` and check that only the quick panel prompts for an unlock. Repeat with per-request access enabled.
+
+WSL with Xvfb and a private D-Bus session is useful for repeatable X11 and menu tests. Check the real tray, compositor permissions, and focus behavior on a desktop or in a VM. A simulated portal can verify signal handling but cannot confirm that a desktop grants the shortcut.
+
+#### Desktop-specific checks
+
+- In Plasma, start the unpacked executable directly. The portal should identify TockPaste by name and offer Ctrl+Alt+Y. Approve it, restart the app and test with the main window closed.
+- In GNOME, Cinnamon or Budgie, check the desktop shortcut after moving the executable. If the previous target is missing, click **Set shortcut** to reconnect the existing combination. The app must leave other shortcuts intact.
+- MATE's notification area needs StatusNotifierItem support. Check `gsettings get org.mate.panel enable-sni-support` if no watcher appears. Bare Openbox and labwc sessions need a separate panel to provide a tray and task list.
+- On X11 without a compositor, check for a solid window border. After an invalid password attempt, unlock and open the advanced record form. The last row should fit without scrolling at the default size.
+
+On labwc, an external panel may list utility windows even with the X11 skip-taskbar hint. To exclude TockPaste's secondary windows, add this rule inside the existing `<windowRules>` element of the active `rc.xml` and run `labwc --reconfigure`.
+
+```xml
+<windowRule identifier="io.github.Bobsans.TockPaste" title="TockPaste · *" skipTaskbar="yes" skipWindowSwitcher="yes"/>
+```
+
+In standalone labwc or Xfce Wayland with labwc, **Set shortcut** writes a binding inside `<keyboard>` and asks labwc to reload it. Check the installed executable path and try an unused combination. The default configuration directories are `~/.config/labwc/` and `~/.config/xfce4/labwc/` respectively. Budgie uses its own shortcut bridge. A binding for Ctrl+Alt+Y looks like this.
+
+```xml
+<keybind key="C-A-y">
+  <action name="Execute" command="&quot;/absolute/path/to/tockpaste&quot; --quick"/>
+</keybind>
+```
+
+When updating `ksni`, test **Close → tray → Settings** on Ubuntu. Check both the window and the dock icon. AppIndicator can leave a launch animation running when a tray implementation accepts an activation token but the toolkit never consumes it. Verify the app name and icon in the dock as well. The Wayland app ID, X11 window class, and desktop file must identify the same application.
+
+## Release process
+
+### Documentation and download links
+
+- Keep the README, developer and user guides, changelog, screenshots, and all GitHub release descriptions in English.
+- **Do not add download tables to the README, CHANGELOG, or GitHub release notes.** The README’s download link should point to [GitHub Releases](https://github.com/Bobsans/TockPaste/releases). GitHub already lists the platform archives under **Assets**. Avoid direct links to versioned archives in these documents.
+- Describe changes from the user’s perspective. Mention platform requirements, fallback behavior, and relevant limitations. Keep historical entries accurate for the versions they describe.
+- The release workflow extracts the body of the matching version section from [CHANGELOG.md](../CHANGELOG.md). Editing the file after publication does not update GitHub automatically. For a correction, update the corresponding release description as well. Leave its tag and archives intact.
+
+### Prepare and publish
+
+1. Review the working tree and the latest published version. Move the relevant **Unreleased** entries into a dated section such as `## [0.4.0] — 2026-12-12`. Keep **Unreleased** at the top. The workflow expects a nonempty section and a version without a leading `v` in the heading.
+2. Set `workspace.package.version` in [Cargo.toml](../Cargo.toml). Run `cargo check --workspace` to update the two workspace packages in `Cargo.lock`. Verify that the version, changelog heading, and intended tag agree.
+3. Run the automated checks and applicable desktop checks. Review the diff, stage only the intended files, commit, and push the release commit to `main`.
+4. Create an annotated tag on that commit and push it. Replace `X.Y.Z` with the new version. A suffix such as `-rc.1` marks a prerelease.
+
+```sh
+git tag -a vX.Y.Z -m "TockPaste vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+### Verify publication
+
+[GitHub Actions](../.github/workflows/ci.yml) tests and builds all three targets for pull requests, pushes to `main`, and `v*` tags. Only a newly created version tag triggers packaging and publication. Check the run for the tag as well as the one for `main`.
+
+- Wait for all platform jobs and **Publish GitHub release** to succeed. If a job fails, inspect the failing step and its logs before retrying.
+- Open the [release](https://github.com/Bobsans/TockPaste/releases). Verify its title, tag, release status, and description against the corresponding changelog section.
+- Verify that all three archives download, match their published SHA-256 digests, and contain the expected files. The Windows ZIP contains `tockpaste.exe` and `LICENSE`. The Linux tarball contains executable `tockpaste`, `tockpaste-libs/`, and `LICENSE`. The macOS ZIP contains `TockPaste.app` with its executable, `Info.plist`, code signature, and `Contents/Resources/LICENSE`.
+- Check the README’s Releases link and confirm that the working tree is clean.

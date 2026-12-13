@@ -227,7 +227,7 @@ impl TockPaste {
                         let spacing = ui.spacing_mut();
                         spacing.interact_size.y = 36.0;
                         spacing.button_padding.y = if compact { 5.0 } else { 7.0 };
-                        let has_tray = cfg!(any(windows, target_os = "linux"));
+                        let has_tray = cfg!(any(windows, target_os = "linux", target_os = "macos"));
                         let tray_height = if has_tray { 36.0 } else { 0.0 };
                         let gaps = if has_tray { 12.0 } else { 11.0 };
                         spacing.item_spacing.y = if compact {
@@ -308,7 +308,7 @@ impl TockPaste {
             }
         });
         self.hotkey_setting(ui);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             let label = locale.text("show_tray_icon");
             setting_row(ui, ActionIcon::Window, label, |ui| {
@@ -353,7 +353,7 @@ impl TockPaste {
                 egui::ViewportId::ROOT,
                 egui::ViewportCommand::Icon(Some(palette.icon())),
             );
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             self.platform.set_palette(palette);
             ui.ctx().request_repaint();
         }
@@ -466,14 +466,22 @@ impl TockPaste {
             ActionIcon::Keyboard,
             locale.text("quick_access"),
             |ui| {
+                #[cfg(target_os = "linux")]
+                let unassigned = self.platform.needs_shortcut();
+                #[cfg(not(target_os = "linux"))]
+                let unassigned = false;
                 let label = match capture.as_deref() {
                     Some("") => locale.text("shortcut_press"),
                     Some(binding) => binding,
+                    None if unassigned => locale.text("shortcut_set"),
                     None => self.hotkey_label(),
                 };
                 let field = if capture.is_some() {
                     ui.add_sized([180.0, 36.0], Button::selectable(true, label).truncate())
                         .on_hover_text(label)
+                } else if unassigned {
+                    ui.button((ActionIcon::Keyboard.text(), label))
+                        .on_hover_text(locale.text("shortcut_hint"))
                 } else {
                     shortcut_button(ui, label).on_hover_text(locale.text("global_shortcut"))
                 };

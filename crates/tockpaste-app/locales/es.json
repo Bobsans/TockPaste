@@ -190,7 +190,7 @@
     "camera_frame_lost": "Se perdió la señal de la cámara",
     "camera_format_error": "Formato de imagen de la cámara no compatible",
     "camera_not_supported": "En esta plataforma puedes importar códigos QR desde un archivo",
-    "shortcut_windows_only": "El atajo global está disponible en la versión para Windows",
+    "shortcut_set": "Asignar atajo",
     "clipboard_unavailable": "El portapapeles no está disponible",
     "clipboard_copy_error": "No se pudo copiar el código",
     "shortcut_unavailable": "Los atajos globales no están disponibles",

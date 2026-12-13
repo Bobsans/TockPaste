@@ -190,7 +190,7 @@
     "camera_frame_lost": "카메라 영상이 끊겼습니다",
     "camera_format_error": "지원하지 않는 카메라 이미지 형식입니다",
     "camera_not_supported": "이 플랫폼에서는 파일에서 QR 코드를 가져올 수 있습니다",
-    "shortcut_windows_only": "전역 단축키는 Windows 버전에서 사용할 수 있습니다",
+    "shortcut_set": "단축키 설정",
     "clipboard_unavailable": "클립보드를 사용할 수 없습니다",
     "clipboard_copy_error": "코드를 복사할 수 없습니다",
     "shortcut_unavailable": "전역 단축키를 사용할 수 없습니다",

@@ -190,7 +190,7 @@
     "camera_frame_lost": "Пропало изображение с камеры",
     "camera_format_error": "Формат изображения с камеры не поддерживается",
     "camera_not_supported": "На этой платформе доступен импорт QR из файла",
-    "shortcut_windows_only": "Глобальное сочетание доступно в сборке Windows",
+    "shortcut_set": "Назначить сочетание",
     "clipboard_unavailable": "Буфер обмена недоступен",
     "clipboard_copy_error": "Не удалось скопировать код",
     "shortcut_unavailable": "Глобальные сочетания недоступны",

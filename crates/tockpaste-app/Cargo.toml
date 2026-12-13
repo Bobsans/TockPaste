@@ -34,17 +34,25 @@ winit = { version = "0.30", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = "0.8"
+global-hotkey = "0.11"
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-avfoundation"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSGeometry", "NSString"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 async-channel = "2"
 async-io = "2"
 futures-lite = "2"
-ksni = { version = "0.3.9", default-features = false, features = ["async-io"] }
+# winit cannot consume tray activation tokens on an existing window. Avoid
+# advertising ProvideXdgActivationToken until the backend can complete it.
+ksni = { version = "=0.3.6", default-features = false, features = ["async-io"] }
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l"] }
-winit = { version = "0.30", default-features = false, features = ["x11"] }
-x11rb = "0.13"
+quick-xml = "0.41"
+winit = { version = "0.30", default-features = false, features = ["wayland", "x11"] }
+x11rb = { version = "0.13", features = ["randr"] }
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 xkeysym = "0.2"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 

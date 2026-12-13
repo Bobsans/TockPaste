@@ -190,7 +190,7 @@
     "camera_frame_lost": "Втрачено сигнал камери",
     "camera_format_error": "Формат зображення камери не підтримується",
     "camera_not_supported": "На цій платформі QR-коди можна імпортувати з файлу",
-    "shortcut_windows_only": "Глобальне сполучення клавіш доступне у версії для Windows",
+    "shortcut_set": "Призначити сполучення",
     "clipboard_unavailable": "Буфер обміну недоступний",
     "clipboard_copy_error": "Не вдалося скопіювати код",
     "shortcut_unavailable": "Глобальні сполучення клавіш недоступні",

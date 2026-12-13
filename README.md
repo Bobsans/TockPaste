@@ -33,7 +33,7 @@
 
 ## Copy a code in a few keystrokes
 
-When a site asks for a code, press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>O</kbd> on Windows or Linux with X11. Type a few letters of the service name and press <kbd>Enter</kbd>. The quick panel closes and copies the code to your clipboard. Paste it into the site with <kbd>Ctrl</kbd> + <kbd>V</kbd>.
+The default shortcut for new profiles is <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Y</kbd> (Control + Option + Y on macOS). Existing profiles keep their saved shortcut. Type a few letters of the service name and press <kbd>Enter</kbd>. The quick panel closes and copies the code to your clipboard. Paste it into the site with <kbd>Ctrl</kbd> + <kbd>V</kbd> or <kbd>⌘</kbd> + <kbd>V</kbd> on macOS.
 
 On any platform, click the magnifying glass in the title bar to open the quick panel. You can also select a record in the main window and click **Copy code**.
 
@@ -44,9 +44,13 @@ On any platform, click the magnifying glass in the title bar to open the quick p
 
 ### Linux shortcuts and system tray
 
-On Wayland, confirm the shortcut in the system dialog. If your desktop lacks the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html), assign a custom keyboard shortcut to `/full/path/to/tockpaste --quick` in your desktop settings.
+On Wayland, confirm the shortcut in the system dialog. If the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) does not assign a shortcut, GNOME and Budgie users can choose **Settings → Application → Quick access → Set shortcut**. Recording a combination creates a custom shortcut for the current executable in that desktop. If you move the app, record the shortcut again. Other desktops can bind `/full/path/to/tockpaste --quick` manually.
 
-The tray icon requires StatusNotifierItem or AppIndicator support. With an active tray icon, closing the window hides it on X11 and XWayland or minimizes it on native Wayland. Choose **Quit** from the tray menu to exit. If the icon is disabled or the tray is unavailable, closing the window exits TockPaste.
+Extract the entire Linux archive and keep `tockpaste-libs` next to the executable. TockPaste registers a per-user desktop launcher so the dock shows the app name and icon. On X11 and XWayland, only the main window appears in the dock. The quick panel does not add a dock icon.
+
+The tray icon requires StatusNotifierItem or AppIndicator support. On a minimal Cinnamon installation on Ubuntu, enable the XApp Status Applet and install `xapp-sn-watcher` if the icon is missing.
+
+If you turn the icon off, TockPaste can still run in the background. Closing the main window hides it on X11 and XWayland or minimizes it on native Wayland. Use your shortcut for the quick panel or launch TockPaste again to restore the main window. To exit and lock the vault, choose **Quit** from the vault menu or the tray menu.
 
 ## Getting started
 
@@ -101,4 +105,4 @@ TockPaste includes 15 languages — Belarusian, Brazilian Portuguese, English, F
 
 Never attach your vault, QR codes, setup links, or master password to a bug report.
 
-[Build and release](docs/development.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
+[Developer guide](docs/development.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

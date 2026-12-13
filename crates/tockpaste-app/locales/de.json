@@ -190,7 +190,7 @@
     "camera_frame_lost": "Das Kamerabild ist ausgefallen",
     "camera_format_error": "Das Bildformat der Kamera wird nicht unterstützt",
     "camera_not_supported": "Auf dieser Plattform lassen sich QR-Codes aus einer Datei importieren",
-    "shortcut_windows_only": "Das globale Tastenkürzel ist in der Windows-Version verfügbar",
+    "shortcut_set": "Tastenkürzel festlegen",
     "clipboard_unavailable": "Die Zwischenablage ist nicht verfügbar",
     "clipboard_copy_error": "Der Code konnte nicht kopiert werden",
     "shortcut_unavailable": "Globale Tastenkürzel sind nicht verfügbar",

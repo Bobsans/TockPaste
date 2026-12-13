@@ -26,7 +26,7 @@ Before implementing automatic entry, test with dummy digits in Notepad and a bro
 
 HOTP, cloud sync, and a browser extension remain possible directions.
 
-For macOS, the plan includes a global shortcut and a menu bar icon. On Linux, test the tray, quick panel, and window restoration across desktops in separate X11 and Wayland sessions. Automatic entry depends on what each environment supports.
+On macOS, verify shortcut registration and menu bar behavior on Apple Silicon. On Linux, test the tray, quick panel, and window restoration across desktops in separate X11 and Wayland sessions. Automatic entry depends on what each environment supports.
 
 ## Acceptance criteria
 

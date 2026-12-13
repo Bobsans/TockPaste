@@ -190,7 +190,7 @@
     "camera_frame_lost": "Utracono obraz z kamery",
     "camera_format_error": "Format obrazu z kamery nie jest obsługiwany",
     "camera_not_supported": "Na tej platformie kody QR można importować z pliku",
-    "shortcut_windows_only": "Skrót globalny jest dostępny w wersji dla systemu Windows",
+    "shortcut_set": "Ustaw skrót",
     "clipboard_unavailable": "Schowek jest niedostępny",
     "clipboard_copy_error": "Nie udało się skopiować kodu",
     "shortcut_unavailable": "Skróty globalne są niedostępne",

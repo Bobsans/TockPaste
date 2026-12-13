@@ -80,20 +80,24 @@ impl Palette {
         ctx.data_mut(|data| data.insert_temp(egui::Id::new("palette"), self));
     }
 
+    pub fn icon_png(self) -> &'static [u8] {
+        match self {
+            Self::Sand => include_bytes!("../assets/tockpaste.png"),
+            Self::Orbit => include_bytes!("../assets/tockpaste-orbit.png"),
+            Self::Layers => include_bytes!("../assets/tockpaste-layers.png"),
+            Self::Spark => include_bytes!("../assets/tockpaste-spark.png"),
+            Self::Graphite => include_bytes!("../assets/tockpaste-graphite.png"),
+        }
+    }
+
     pub fn icon(self) -> Arc<egui::IconData> {
         static ICONS: [OnceLock<Arc<egui::IconData>>; Palette::ALL.len()] =
             [const { OnceLock::new() }; Palette::ALL.len()];
         ICONS[self as usize]
             .get_or_init(|| {
-                let png: &[u8] = match self {
-                    Self::Sand => include_bytes!("../assets/tockpaste.png"),
-                    Self::Orbit => include_bytes!("../assets/tockpaste-orbit.png"),
-                    Self::Layers => include_bytes!("../assets/tockpaste-layers.png"),
-                    Self::Spark => include_bytes!("../assets/tockpaste-spark.png"),
-                    Self::Graphite => include_bytes!("../assets/tockpaste-graphite.png"),
-                };
                 Arc::new(
-                    eframe::icon_data::from_png_bytes(png).expect("valid embedded palette icon"),
+                    eframe::icon_data::from_png_bytes(self.icon_png())
+                        .expect("valid embedded palette icon"),
                 )
             })
             .clone()

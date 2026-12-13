@@ -190,7 +190,7 @@
     "camera_frame_lost": "O sinal da câmera foi perdido",
     "camera_format_error": "Formato de imagem da câmera incompatível",
     "camera_not_supported": "Nesta plataforma, é possível importar códigos QR de um arquivo",
-    "shortcut_windows_only": "O atalho global está disponível na versão para Windows",
+    "shortcut_set": "Definir atalho",
     "clipboard_unavailable": "A área de transferência não está disponível",
     "clipboard_copy_error": "Não foi possível copiar o código",
     "shortcut_unavailable": "Atalhos globais indisponíveis",

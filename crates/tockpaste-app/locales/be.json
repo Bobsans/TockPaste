@@ -190,7 +190,7 @@
     "camera_frame_lost": "Сігнал камеры страчаны",
     "camera_format_error": "Фармат выявы з камеры не падтрымліваецца",
     "camera_not_supported": "На гэтай платформе QR-коды можна імпартаваць з файла",
-    "shortcut_windows_only": "Глабальнае спалучэнне клавіш даступнае ў версіі для Windows",
+    "shortcut_set": "Задаць спалучэнне",
     "clipboard_unavailable": "Буфер абмену недаступны",
     "clipboard_copy_error": "Не ўдалося скапіяваць код",
     "shortcut_unavailable": "Глабальныя спалучэнні клавіш недаступныя",

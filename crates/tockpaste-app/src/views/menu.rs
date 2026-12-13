@@ -370,7 +370,12 @@ mod tests {
                         .any(|i| matches!(i.value, VaultMenuAction::Backup)),
                     unlocked
                 );
-                assert!(menu.last().unwrap().group);
+                assert!(
+                    menu.iter()
+                        .any(|i| i.group && matches!(i.value, VaultMenuAction::About))
+                );
+                #[cfg(target_os = "linux")]
+                assert!(matches!(menu.last().unwrap().value, VaultMenuAction::Quit));
                 assert_eq!(menu.iter().filter(|i| i.group).count(), 1);
                 assert!(menu.iter().all(|i| !i.label.ends_with(['.', '…'])));
             }

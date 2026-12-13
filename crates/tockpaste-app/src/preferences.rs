@@ -71,11 +71,19 @@ impl Default for Preferences {
             palette: Palette::default(),
             transparency: 20,
             record_order: RecordOrder::Manual,
-            hotkey: "Ctrl+Alt+O".into(),
+            hotkey: "Ctrl+Alt+Y".into(),
             show_tray_icon: true,
             last_file: None,
         }
     }
+}
+
+#[test]
+fn new_profiles_use_y_and_saved_bindings_survive_upgrades() {
+    let fresh: Preferences = serde_json::from_str("{}").unwrap();
+    assert_eq!(fresh.hotkey, "Ctrl+Alt+Y");
+    let saved: Preferences = serde_json::from_str(r#"{"hotkey":"Ctrl+Alt+O"}"#).unwrap();
+    assert_eq!(saved.hotkey, "Ctrl+Alt+O");
 }
 
 #[test]

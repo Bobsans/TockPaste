@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev linux-libc-dev
+          sudo apt-get install -y --no-install-recommends libclang-dev linux-libc-dev libxkbcommon-x11-0 patchelf
 
       - name: Run workspace tests
         run: cargo test --locked --workspace --target ${{ matrix.target }}
@@ -63,7 +63,7 @@ jobs:
               Compress-Archive -LiteralPath "$bin/tockpaste.exe", 'LICENSE' -DestinationPath $archive
             }
             'Linux' {
-              tar -czf $archive -C $bin tockpaste -C $env:GITHUB_WORKSPACE LICENSE
+              bash tools/package-linux.sh "$bin/tockpaste" $archive
             }
             'macOS' {
               $bundle = Join-Path $env:RUNNER_TEMP 'TockPaste.app'

@@ -190,7 +190,7 @@
     "camera_frame_lost": "Signal de la caméra perdu",
     "camera_format_error": "Format d’image de la caméra non pris en charge",
     "camera_not_supported": "Sur cette plateforme, vous pouvez importer des codes QR depuis un fichier",
-    "shortcut_windows_only": "Le raccourci global est disponible dans la version Windows",
+    "shortcut_set": "Définir un raccourci",
     "clipboard_unavailable": "Presse-papiers indisponible",
     "clipboard_copy_error": "Impossible de copier le code",
     "shortcut_unavailable": "Raccourcis globaux indisponibles",

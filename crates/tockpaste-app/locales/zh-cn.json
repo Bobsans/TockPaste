@@ -190,7 +190,7 @@
     "camera_frame_lost": "摄像头画面已中断",
     "camera_format_error": "不支持此摄像头图像格式",
     "camera_not_supported": "此平台支持从文件导入二维码",
-    "shortcut_windows_only": "Windows 版支持全局快捷键",
+    "shortcut_set": "设置快捷键",
     "clipboard_unavailable": "剪贴板不可用",
     "clipboard_copy_error": "无法复制验证码",
     "shortcut_unavailable": "全局快捷键不可用",

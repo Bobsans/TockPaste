@@ -71,6 +71,7 @@ struct PaintData {
     border: u32,
     badge: u32,
     accent: u32,
+    failed: bool,
     text: u32,
 }
 
@@ -81,6 +82,7 @@ impl DesktopCopyToast {
         secondary: Color32,
         transparency: u8,
         duration: Duration,
+        failed: bool,
     ) -> Option<Self> {
         static REGISTERED: OnceLock<bool> = OnceLock::new();
         let instance = unsafe { GetModuleHandleW(null_mut()) };
@@ -129,7 +131,13 @@ impl DesktopCopyToast {
 
         title.pop();
         let dpi = unsafe { GetDpiForWindow(window) }.max(96) as i32;
-        let width = scale(216, dpi).min(area.right - area.left);
+        let secondary = if failed {
+            visuals.error_fg_color
+        } else {
+            secondary
+        };
+        let width =
+            (label_width(&title, dpi) + scale(62, dpi)).clamp(1, (area.right - area.left).max(1));
         let height = scale(46, dpi).min(area.bottom - area.top);
         let data = PaintData {
             label: title,
@@ -145,6 +153,7 @@ impl DesktopCopyToast {
             border: colorref(visuals.widgets.noninteractive.bg_stroke.color),
             badge: colorref(visuals.window_fill.lerp_to_gamma(secondary, 0.14)),
             accent: colorref(secondary),
+            failed,
             text: colorref(visuals.text_color()),
         };
         let Some(surface) = Surface::new(&data) else {
@@ -322,7 +331,7 @@ impl Surface {
             );
             let scale = data.dpi as f32 / 96.0;
             composite_text(pixels, data.background, data.text, data.background_opacity);
-            composite_badge(pixels, size, scale, data.badge, data.accent);
+            composite_badge(pixels, size, scale, data.badge, data.accent, data.failed);
             composite_capsule(pixels, size, scale, data.border);
             Some(surface)
         }
@@ -385,13 +394,32 @@ fn composite_text(pixels: &mut [[u8; 4]], background: u32, text: u32, opacity: f
     }
 }
 
-fn composite_badge(pixels: &mut [[u8; 4]], size: SIZE, scale: f32, badge: u32, accent: u32) {
+fn composite_badge(
+    pixels: &mut [[u8; 4]],
+    size: SIZE,
+    scale: f32,
+    badge: u32,
+    accent: u32,
+    failed: bool,
+) {
     let center = vec2(24.0 * scale, size.cy as f32 / 2.0);
     let radius = 10.0 * scale;
     let half_stroke = 0.9 * scale;
-    let start = vec2(-4.0, 0.0) * scale;
-    let joint = vec2(-1.0, 3.0) * scale;
-    let end = vec2(4.0, -3.0) * scale;
+    let (a, b, c, d) = if failed {
+        (
+            vec2(-3.5, -3.5),
+            vec2(3.5, 3.5),
+            vec2(-3.5, 3.5),
+            vec2(3.5, -3.5),
+        )
+    } else {
+        (
+            vec2(-4.0, 0.0),
+            vec2(-1.0, 3.0),
+            vec2(-1.0, 3.0),
+            vec2(4.0, -3.0),
+        )
+    };
     let badge = bgr(badge);
     let accent = bgr(accent);
     for (y, row) in pixels.chunks_exact_mut(size.cx as usize).enumerate() {
@@ -401,8 +429,8 @@ fn composite_badge(pixels: &mut [[u8; 4]], size: SIZE, scale: f32, badge: u32, a
             if circle_coverage == 0.0 {
                 continue;
             }
-            let distance = distance_to_segment(point, start, joint)
-                .min(distance_to_segment(point, joint, end));
+            let distance = distance_to_segment(point, a * scale, b * scale)
+                .min(distance_to_segment(point, c * scale, d * scale));
             let check_coverage = (half_stroke + 0.5 - distance).clamp(0.0, 1.0);
             pixel[3] = (f32::from(pixel[3]) * (1.0 - circle_coverage) + 255.0 * circle_coverage)
                 .round() as u8;
@@ -452,6 +480,58 @@ fn colorref(color: Color32) -> u32 {
     u32::from_le_bytes([red, green, blue, 0])
 }
 
+fn toast_font(dpi: i32) -> windows_sys::Win32::Graphics::Gdi::HFONT {
+    unsafe {
+        CreateFontW(
+            -scale(15, dpi),
+            0,
+            0,
+            0,
+            FW_MEDIUM as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            ANTIALIASED_QUALITY as u32,
+            0,
+            w!("Segoe UI"),
+        )
+    }
+}
+
+fn label_width(label: &[u16], dpi: i32) -> i32 {
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() {
+            return scale(360, dpi);
+        }
+        let font = toast_font(dpi);
+        let previous = if font.is_null() {
+            null_mut()
+        } else {
+            SelectObject(dc, font)
+        };
+        let mut bounds = RECT::default();
+        DrawTextW(
+            dc,
+            label.as_ptr(),
+            label.len() as i32,
+            &mut bounds,
+            DT_SINGLELINE | DT_NOPREFIX | windows_sys::Win32::Graphics::Gdi::DT_CALCRECT,
+        );
+        if !previous.is_null() {
+            SelectObject(dc, previous);
+        }
+        DeleteDC(dc);
+        if !font.is_null() {
+            DeleteObject(font);
+        }
+        bounds.right.max(scale(154, dpi))
+    }
+}
+
 fn paint(dc: HDC, data: &PaintData) -> bool {
     let px = |points| scale(points, data.dpi);
     unsafe {
@@ -472,22 +552,7 @@ fn paint(dc: HDC, data: &PaintData) -> bool {
             GetStockObject(DC_BRUSH),
         );
 
-        let font = CreateFontW(
-            -px(15),
-            0,
-            0,
-            0,
-            FW_MEDIUM as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            0,
-            0,
-            ANTIALIASED_QUALITY as u32,
-            0,
-            w!("Segoe UI"),
-        );
+        let font = toast_font(data.dpi);
         if !font.is_null() {
             SelectObject(dc, font);
         }
@@ -532,6 +597,7 @@ mod tests {
                 dpi as f32 / 96.0,
                 0x00a0_a0a0,
                 0x001e_1e1e,
+                false,
             );
             assert_eq!(pixels[0], [220, 220, 220, 0]);
             assert!(pixels.iter().any(|pixel| (161..220).contains(&pixel[0])));

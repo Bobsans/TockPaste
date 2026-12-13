@@ -95,9 +95,9 @@ pub(crate) fn semibold(size: f32) -> FontId {
 // Codepoints in the bundled subset of lucide-static 0.468.0.
 #[derive(Clone, Copy)]
 pub(crate) enum ActionIcon {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     Window,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Exit,
     Folder,
     Add,
@@ -134,9 +134,9 @@ pub(crate) enum ActionIcon {
 impl ActionIcon {
     pub(crate) fn glyph(self) -> char {
         match self {
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Self::Window => '\u{e12f}',
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::Exit => '\u{e111}',
             Self::Folder => '\u{e246}',
             Self::Add => '\u{e140}',

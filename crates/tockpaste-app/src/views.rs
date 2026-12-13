@@ -8,10 +8,9 @@ use eframe::egui::{
 use tockpaste_core::{Algorithm, Record, unix_time};
 use zeroize::Zeroizing;
 
-#[cfg(windows)]
-use crate::app::JobKind;
 use crate::app::{
-    Dialog, ImportSource, Page, PasswordEntry, RecordDraft, TockPaste, display_path, file_label,
+    Dialog, ImportSource, Page, PasswordEntry, RecordDraft, TockPaste, UnlockTarget, display_path,
+    file_label,
 };
 use crate::camera::{self, CameraScan};
 use crate::locale::{Locale, Message};
@@ -214,6 +213,8 @@ enum VaultMenuAction {
     Open,
     Backup,
     About,
+    #[cfg(target_os = "linux")]
+    Quit,
 }
 
 fn vault_items(locale: Locale, unlocked: bool) -> Vec<Item<'static, VaultMenuAction>> {
@@ -248,6 +249,12 @@ fn vault_items(locale: Locale, unlocked: bool) -> Vec<Item<'static, VaultMenuAct
         )
         .group(),
     );
+    #[cfg(target_os = "linux")]
+    items.push(Item::new(
+        VaultMenuAction::Quit,
+        ActionIcon::Exit,
+        locale.text("exit"),
+    ));
     items
 }
 
@@ -291,14 +298,15 @@ fn busy_spinner(ui: &mut Ui) -> egui::Response {
 }
 
 fn surface_for_about(ctx: &egui::Context) -> Frame {
+    let inset = window::frame_inset(ctx);
     Frame::new()
         .fill(ctx.style().visuals.window_fill)
         .corner_radius(window::PANEL_RADIUS)
         .outer_margin(Margin {
-            left: 9,
-            right: 9,
+            left: 9 + inset,
+            right: 9 + inset,
             top: 0,
-            bottom: 9,
+            bottom: 9 + inset,
         })
         .inner_margin(Margin::symmetric(24, 16))
 }
@@ -431,6 +439,7 @@ fn dialog_body_panel(ctx: &egui::Context, dialog: &Dialog) -> Frame {
 }
 
 fn dialog_panel(ctx: &egui::Context, footer: bool) -> Frame {
+    let inset = window::frame_inset(ctx);
     let edge = if footer { 0 } else { window::PANEL_RADIUS };
     let bottom = if footer { window::PANEL_RADIUS } else { 0 };
     Frame::new()
@@ -443,10 +452,10 @@ fn dialog_panel(ctx: &egui::Context, footer: bool) -> Frame {
         })
         .inner_margin(Margin::symmetric(24, if footer { 18 } else { 21 }))
         .outer_margin(Margin {
-            left: 9,
-            right: 9,
+            left: 9 + inset,
+            right: 9 + inset,
             top: 0,
-            bottom: if footer { 9 } else { 0 },
+            bottom: if footer { 9 + inset } else { 0 },
         })
 }
 
@@ -646,12 +655,33 @@ fn search_field(ui: &mut Ui, query: &mut String, hint: &str, height: f32) -> egu
     .inner
 }
 
+fn arrow_paths(center: egui::Pos2, scale: f32, up: bool) -> [[egui::Pos2; 3]; 2] {
+    let cx = (center.x * scale).round();
+    let cy = (center.y * scale).round();
+    let direction = if up { -1.0 } else { 1.0 };
+    let point = |x: f32, y: f32| egui::pos2((cx + x) / scale, (cy + direction * y) / scale);
+    let reach = (5.0 * scale).round();
+    let wing = (4.0 * scale).round();
+    let tip = reach - 0.5;
+    [
+        [point(0.0, -reach - 0.5), point(0.0, 0.0), point(0.0, tip)],
+        [
+            point(-wing, tip - wing),
+            point(0.0, tip),
+            point(wing, tip - wing),
+        ],
+    ]
+}
+
 fn keycap(ui: &Ui, center: egui::Pos2, label: &str) {
     let font = egui::FontId::proportional(12.0);
     let color = ui.visuals().weak_text_color();
-    let text = ui.painter().layout_no_wrap(label.to_owned(), font, color);
-    let rect =
-        egui::Rect::from_center_size(center, egui::vec2((text.size().x + 12.0).max(22.0), 22.0));
+    let text = (!matches!(label, "↑" | "↓"))
+        .then(|| ui.painter().layout_no_wrap(label.to_owned(), font, color));
+    let width = text
+        .as_ref()
+        .map_or(22.0, |t| (t.size().x + 12.0).max(22.0));
+    let rect = egui::Rect::from_center_size(center, egui::vec2(width, 22.0));
     ui.painter().rect(
         rect,
         5,
@@ -659,7 +689,16 @@ fn keycap(ui: &Ui, center: egui::Pos2, label: &str) {
         ui.visuals().widgets.noninteractive.bg_stroke,
         egui::StrokeKind::Inside,
     );
-    ui.painter().galley(center - text.size() / 2.0, text, color);
+    if let Some(text) = text {
+        ui.painter().galley(center - text.size() / 2.0, text, color);
+    } else {
+        // Paths share one pixel-aligned axis. Individual line segments would
+        // snap the vertical shaft independently of the diagonals.
+        for path in arrow_paths(center, ui.ctx().pixels_per_point(), label == "↑") {
+            ui.painter()
+                .line(path.to_vec(), egui::Stroke::new(1.6_f32, color));
+        }
+    }
 }
 
 fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> egui::Response {
@@ -701,10 +740,15 @@ fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> egui::Response
 pub fn show_copy_toast(
     ctx: &egui::Context,
     frame: &mut window::NativeFrame,
+    anchor: Option<egui::Pos2>,
     locale: Locale,
+    error: Option<&Message>,
     transparency: u8,
 ) {
-    let label = locale.text("code_copied");
+    let message = error.map(|message| message.render(locale));
+    let label = message
+        .as_deref()
+        .unwrap_or_else(|| locale.text("code_copied"));
     let label_width = ctx.fonts_mut(|fonts| {
         fonts
             .layout_no_wrap(
@@ -717,36 +761,37 @@ pub fn show_copy_toast(
     });
     let size = egui::vec2((label_width + 60.0).max(178.0), 46.0);
     if ctx.embed_viewports() {
-        let rect = egui::Align2::RIGHT_BOTTOM
+        let rect = egui::Align2::CENTER_BOTTOM
             .align_size_within_rect(size, ctx.content_rect())
-            .translate(egui::vec2(
-                -f32::from(window::GUTTER),
-                -f32::from(window::GUTTER),
-            ));
+            .translate(egui::vec2(0.0, -32.0));
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("copy-toast"));
         paint_copy_toast(
             &ctx.layer_painter(layer),
             &ctx.style().visuals,
             rect,
             label,
+            error.is_some(),
             transparency,
         );
         return;
     }
     let title = format!("TockPaste · {label}");
+    #[cfg(target_os = "linux")]
+    let transparent = crate::platform::composited();
+    #[cfg(not(target_os = "linux"))]
+    let transparent = true;
     let viewport = window::viewport(&title, Palette::current(ctx))
         .with_inner_size(size)
         .with_resizable(false)
         .with_taskbar(false)
+        .with_window_type(egui::X11WindowType::Notification)
         .with_always_on_top()
-        .with_transparent(true)
+        .with_transparent(transparent)
         .with_mouse_passthrough(true)
         .with_active(false)
         .with_visible(false);
-    let viewport = match ctx.input(|input| input.viewport().outer_rect) {
-        Some(parent) => {
-            viewport.with_position(parent.center_bottom() - egui::vec2(size.x / 2.0, size.y + 32.0))
-        }
+    let viewport = match anchor {
+        Some(bottom) => viewport.with_position(bottom - egui::vec2(size.x / 2.0, size.y + 32.0)),
         None => viewport,
     };
     ctx.show_viewport_immediate(
@@ -761,10 +806,11 @@ pub fn show_copy_toast(
                         ui.visuals(),
                         ui.max_rect(),
                         label,
+                        error.is_some(),
                         transparency,
                     );
                 });
-            frame.show_toast(ctx);
+            frame.show_toast(ctx, &title);
         },
     );
 }
@@ -775,8 +821,13 @@ fn paint_copy_toast(
     visuals: &egui::Visuals,
     rect: egui::Rect,
     label: &str,
+    failed: bool,
     transparency: u8,
 ) {
+    #[cfg(target_os = "linux")]
+    if !crate::platform::composited() {
+        painter.rect_filled(rect, 0, visuals.window_fill);
+    }
     painter.rect(
         rect.shrink(2.0),
         CornerRadius::same(21),
@@ -794,18 +845,30 @@ fn paint_copy_toast(
     );
     let center = rect.center();
     let icon = center - egui::vec2((text.size().x + 8.0) / 2.0, 0.0);
-    let secondary = Palette::current(painter.ctx())
-        .colors(visuals.dark_mode)
-        .secondary;
-    painter.circle_filled(icon, 10.0, secondary.gamma_multiply(0.15));
-    painter.add(egui::Shape::line(
-        vec![
-            icon + egui::vec2(-4.0, 0.0),
-            icon + egui::vec2(-1.0, 3.0),
-            icon + egui::vec2(4.0, -3.0),
-        ],
-        egui::Stroke::new(1.5_f32, secondary),
-    ));
+    let accent = if failed {
+        visuals.error_fg_color
+    } else {
+        Palette::current(painter.ctx())
+            .colors(visuals.dark_mode)
+            .secondary
+    };
+    painter.circle_filled(icon, 10.0, accent.gamma_multiply(0.15));
+    let stroke = egui::Stroke::new(1.5_f32, accent);
+    if failed {
+        for dy in [-3.5, 3.5] {
+            let delta = egui::vec2(3.5, dy);
+            painter.line_segment([icon - delta, icon + delta], stroke);
+        }
+    } else {
+        painter.add(egui::Shape::line(
+            vec![
+                icon + egui::vec2(-4.0, 0.0),
+                icon + egui::vec2(-1.0, 3.0),
+                icon + egui::vec2(4.0, -3.0),
+            ],
+            stroke,
+        ));
+    }
     painter.galley(
         egui::pos2(icon.x + 18.0, center.y - text.size().y / 2.0),
         text,
@@ -818,7 +881,8 @@ fn paint_copy_toast(
 fn embedded_copy_toast_allows_clicks_through() {
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
-    let underneath = egui::Rect::from_min_max(egui::pos2(400.0, 405.0), egui::pos2(630.0, 470.0));
+    let underneath =
+        egui::Rect::from_center_size(egui::pos2(320.0, 425.0), egui::vec2(230.0, 65.0));
     let clicked = std::cell::Cell::new(false);
     let locale = Locale::from_code("en");
     let mut frame = window::NativeFrame::default();
@@ -833,7 +897,7 @@ fn embedded_copy_toast_allows_clicks_through() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     clicked.set(ui.put(underneath, Button::new("Action")).clicked());
                 });
-                show_copy_toast(ctx, &mut frame, locale, 20);
+                show_copy_toast(ctx, &mut frame, None, locale, None, 20);
             },
         )
     };
@@ -1734,11 +1798,12 @@ impl TockPaste {
                 {
                     self.lock();
                 }
-                let shortcut = if self.platform.hotkey_error().is_none() {
-                    format!("{} · {}", locale.text("find_and_copy"), self.hotkey_label())
-                } else {
-                    locale.text("find_and_copy").to_owned()
-                };
+                let shortcut =
+                    if self.platform.hotkey_error().is_none() && !self.hotkey_label().is_empty() {
+                        format!("{} · {}", locale.text("find_and_copy"), self.hotkey_label())
+                    } else {
+                        locale.text("find_and_copy").to_owned()
+                    };
                 if icon_button(ui, ActionIcon::Search, &shortcut).clicked() {
                     self.open_quick(ctx);
                 }
@@ -1752,12 +1817,13 @@ impl TockPaste {
         if close {
             self.close_main(ctx);
         }
+        let inset = window::frame_inset(ctx);
         egui::CentralPanel::default()
             .frame(Frame::new().inner_margin(Margin {
-                left: 14,
-                right: 12,
+                left: 14 + inset,
+                right: 12 + inset,
                 top: 0,
-                bottom: 12,
+                bottom: 12 + inset,
             }))
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!modal_open, |ui| {
@@ -1866,6 +1932,8 @@ impl TockPaste {
             Some(VaultMenuAction::Open) => self.pick_open(),
             Some(VaultMenuAction::Backup) => self.backup(),
             Some(VaultMenuAction::About) => self.open_about(ui.ctx()),
+            #[cfg(target_os = "linux")]
+            Some(VaultMenuAction::Quit) => self.quit(ui.ctx()),
             None => {
                 if !egui::Popup::is_any_open(ui.ctx()) {
                     trigger
@@ -2144,17 +2212,17 @@ impl TockPaste {
         #[cfg(windows)]
         if std::mem::take(&mut self.try_dialog_hello) {
             let request = match self.dialog.as_ref() {
-                Some(Dialog::Unlock(_)) => self.path.clone().map(|path| (JobKind::Unlock, path)),
-                Some(Dialog::Open { path, .. }) => Some((JobKind::Switch, path.clone())),
+                Some(Dialog::Unlock(_)) => self.path.clone(),
+                Some(Dialog::Open { path, .. }) => Some(path.clone()),
                 _ => None,
             };
-            if let Some((kind, path)) = request
+            if let Some(path) = request
                 && self.hello_configured(Some(&path))
             {
-                self.hello_unlock(root, kind, path);
+                self.hello_unlock(root, UnlockTarget::Dialog, path);
             }
         }
-        if self.hello_pending(false) {
+        if self.hello_pending(UnlockTarget::Dialog) {
             return;
         }
         let Some(mut dialog) = self.dialog.take() else {
@@ -2190,7 +2258,7 @@ impl TockPaste {
                 let hello = self.hello_configured(self.path.as_deref());
                 (
                     locale.text("change_master_password"),
-                    [480.0, if hello { 454.0 } else { 410.0 }],
+                    [480.0, if hello { 466.0 } else { 422.0 }],
                 )
             }
             #[cfg(windows)]
@@ -2240,7 +2308,14 @@ impl TockPaste {
                         closed = true;
                         return;
                     }
-                    let (submit, cancel) = egui::TopBottomPanel::bottom("dialog-actions")
+                    // A tall validation error must not reserve footer space
+                    // for the next form using this same native viewport.
+                    let footer = egui::Id::new((
+                        "dialog-actions",
+                        std::mem::discriminant(&dialog),
+                        self.dialog_error.is_some(),
+                    ));
+                    let (submit, cancel) = egui::TopBottomPanel::bottom(footer)
                         .show_separator_line(false)
                         .frame(dialog_panel(ctx, true))
                         .show(ctx, |ui| self.dialog_actions(ui, &dialog, busy))
@@ -2937,15 +3012,19 @@ impl TockPaste {
                 self.quick_frame
                     .paint_shell(ctx, self.preferences.transparency);
             }
-            if starting_hello || self.hello_pending(true) {
+            if starting_hello || self.hello_pending(UnlockTarget::Quick) {
                 if native {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.centered_and_justified(busy_spinner);
-                    });
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ctx, |ui| {
+                            ui.centered_and_justified(busy_spinner);
+                        });
                 }
             } else if native {
                 egui::CentralPanel::default()
-                    .frame(Frame::new().inner_margin(Margin::same(INSET)))
+                    .frame(
+                        Frame::new().inner_margin(Margin::same(INSET + window::frame_inset(ctx))),
+                    )
                     .show(ctx, |ui| {
                         self.quick_frame.fade_in(ui);
                         self.quick_content(ui);
@@ -2990,12 +3069,21 @@ impl TockPaste {
         }
         self.quick.as_mut().expect("quick shown").try_hello = false;
         if let Some(path) = path {
-            self.hello_unlock(ctx, JobKind::Quick, path);
+            self.hello_unlock(ctx, UnlockTarget::Quick, path);
         }
         false
     }
 
-    fn open_quick_settings(&mut self, ctx: &egui::Context) {
+    pub(crate) fn open_settings(&mut self, ctx: &egui::Context) {
+        if matches!(self.dialog, Some(Dialog::Unlock(_))) && !self.busy() {
+            self.dialog = None;
+            self.dialog_error = None;
+        }
+        if self.dialog.is_some() {
+            self.show_root(ctx);
+            ctx.send_viewport_cmd_to(dialog_id(), egui::ViewportCommand::Focus);
+            return;
+        }
         self.close_quick();
         self.platform.cancel_hotkey_capture();
         self.page = Page::Settings;
@@ -3035,7 +3123,7 @@ impl TockPaste {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if icon_button(ui, ActionIcon::Settings, locale.text("settings")).clicked() {
-                        self.open_quick_settings(ui.ctx());
+                        self.open_settings(ui.ctx());
                     }
                 });
             });
@@ -3092,7 +3180,7 @@ impl TockPaste {
                 })
                 .inner;
             if settings {
-                self.open_quick_settings(ui.ctx());
+                self.open_settings(ui.ctx());
             } else if (enter || submit) && !busy && !quick.password.value.is_empty() {
                 self.quick_unlock(ui.ctx());
             }
@@ -3124,7 +3212,7 @@ impl TockPaste {
                 return;
             }
         }
-        let Some(mut quick) = self.quick.take() else {
+        let Some(quick) = self.quick.as_mut() else {
             return;
         };
         ui.spacing_mut().item_spacing.y = QUICK_SECTION_GAP;
@@ -3138,8 +3226,7 @@ impl TockPaste {
         }
         let vault = quick
             .session
-            .as_ref()
-            .or(self.vault.as_ref())
+            .vault(self.vault.as_ref())
             .expect("quick vault checked");
         let records = vault.records();
         quick
@@ -3199,9 +3286,8 @@ impl TockPaste {
                 });
         });
         let settings = quick_controls(ui, !rows.is_empty(), locale);
-        self.quick = Some(quick);
         if settings.clicked() || (settings.has_focus() && keys.contains(&egui::Key::Enter)) {
-            self.open_quick_settings(ui.ctx());
+            self.open_settings(ui.ctx());
         } else if let Some(index) = choice
             && !waiting
         {
@@ -3248,13 +3334,39 @@ mod qr_tests {
     use super::*;
 
     #[test]
-    fn compact_link_form_fits_between_tabs_and_actions() {
+    fn native_record_forms_fit_between_tabs_and_actions_at_720p() {
         let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        configure_style(&ctx);
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .monitor_size = Some(egui::vec2(1280.0, 720.0));
+        let _ = ctx.run(input, |ctx| {
+            for (source, advanced) in [
+                (ImportSource::Manual, false),
+                (ImportSource::Manual, true),
+                (ImportSource::Link, false),
+            ] {
+                let draft = RecordDraft {
+                    source,
+                    advanced,
+                    ..RecordDraft::new()
+                };
+                let viewport =
+                    window::child_viewport(ctx, dialog_id(), "Test", record_dialog_size(&draft));
+                check_record_form(draft, viewport.inner_size.unwrap());
+            }
+        });
+    }
+
+    fn check_record_form(draft: RecordDraft, size: Vec2) {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
         configure_style(&ctx);
         let locale = Locale::from_code("ru");
-        let mut draft = RecordDraft::new();
-        draft.source = ImportSource::Link;
-        let size = Vec2::from(record_dialog_size(&draft));
         let mut dialog = Dialog::Record(Box::new(draft));
         for scale in [1.0, 1.25, 1.5, 2.0] {
             let mut input = egui::RawInput {
@@ -3288,7 +3400,9 @@ mod qr_tests {
                                 });
                         assert!(
                             area.content_size.y <= area.inner_rect.height(),
-                            "scrollbar at scale {scale}"
+                            "scrollbar at scale {scale}: {} > {}",
+                            area.content_size.y,
+                            area.inner_rect.height()
                         );
                     });
             });
@@ -4125,6 +4239,23 @@ mod quick_tests {
     }
 
     #[test]
+    fn quick_arrows_share_an_axis_and_mirror_at_fractional_scales() {
+        let center = egui::pos2(11.25, 16.75);
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let [shaft, head] = arrow_paths(center, scale, true);
+            let [down, bottom] = arrow_paths(center, scale, false);
+            assert_eq!(shaft[2], head[1]);
+            assert!(shaft.iter().all(|p| p.x == head[1].x));
+            assert!((head[0].x + head[2].x - 2.0 * head[1].x).abs() < 0.0001);
+            assert_eq!(head[0].y, head[2].y);
+            for (a, b) in shaft.iter().chain(&head).zip(down.iter().chain(&bottom)) {
+                assert_eq!(a.x, b.x);
+                assert!((a.y + b.y - 2.0 * shaft[1].y).abs() < 0.0001);
+            }
+        }
+    }
+
+    #[test]
     fn quick_footer_keeps_settings_accessible_with_or_without_results() {
         let ctx = test_context();
         for locale in Locale::available() {
@@ -4146,6 +4277,8 @@ mod quick_tests {
                         assert!(bounds.expand(1.0).contains_rect(settings));
                     });
                 });
+                assert!(!output.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Text(t) if matches!(t.galley.text(), "↑" | "↓"))));
                 for hint in ["Enter", locale.text("copy_code")] {
                     let label = output.shapes.iter().find_map(|shape| match &shape.shape {
                         egui::Shape::Text(text) if text.galley.text() == hint => Some(text),

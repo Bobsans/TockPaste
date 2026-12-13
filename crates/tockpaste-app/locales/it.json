@@ -190,7 +190,7 @@
     "camera_frame_lost": "Segnale della fotocamera perso",
     "camera_format_error": "Formato immagine della fotocamera non supportato",
     "camera_not_supported": "Su questa piattaforma puoi importare codici QR da file",
-    "shortcut_windows_only": "La scorciatoia globale è disponibile nella versione per Windows",
+    "shortcut_set": "Imposta scorciatoia",
     "clipboard_unavailable": "Appunti non disponibili",
     "clipboard_copy_error": "Impossibile copiare il codice",
     "shortcut_unavailable": "Scorciatoie globali non disponibili",

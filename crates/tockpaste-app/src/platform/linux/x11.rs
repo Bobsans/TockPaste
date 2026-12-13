@@ -1,16 +1,179 @@
 use super::{Command, Event, Events, Message};
-use eframe::egui::{self, Key};
+use eframe::egui::{Rect, pos2, vec2};
 use std::os::fd::AsFd;
 use x11rb::{
     connection::Connection,
     protocol::{
         Event as XEvent,
-        xproto::{ConnectionExt, GrabMode, ModMask},
+        randr::ConnectionExt as _,
+        xproto::{AtomEnum, ConnectionExt, GrabMode, ModMask, PropMode},
     },
+    wrapper::ConnectionExt as _,
 };
 use xkeysym::key;
 
-fn keysym(name: &str) -> Option<u32> {
+// labwc exports the instance (first WM_CLASS string) as the Wayland app ID.
+// egui-winit leaves it empty, which shows up as UnknownAppID in Budgie.
+fn set_class(conn: &impl Connection, window: u32) -> Option<()> {
+    let id = super::APP_ID;
+    conn.change_property8(
+        PropMode::REPLACE,
+        window,
+        AtomEnum::WM_CLASS,
+        AtomEnum::STRING,
+        format!("{id}\0{id}\0").as_bytes(),
+    )
+    .ok()?
+    .check()
+    .ok()
+}
+
+pub fn identify_main(creation: &eframe::CreationContext<'_>) -> Option<()> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let window = match creation.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok()?,
+        RawWindowHandle::Xcb(handle) => handle.window.get(),
+        _ => return None,
+    };
+    let (conn, _) = x11rb::connect(None).ok()?;
+    set_class(&conn, window)
+}
+
+pub fn composited() -> bool {
+    static COMPOSITED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *COMPOSITED.get_or_init(|| {
+        if super::wayland_session() {
+            return true;
+        }
+        let Ok((conn, screen)) = x11rb::connect(None) else {
+            return true;
+        };
+        let selection = format!("_NET_WM_CM_S{screen}");
+        let owner = || {
+            let atom = conn
+                .intern_atom(true, selection.as_bytes())
+                .ok()?
+                .reply()
+                .ok()?
+                .atom;
+            if atom == 0 {
+                return Some(0);
+            }
+            Some(conn.get_selection_owner(atom).ok()?.reply().ok()?.owner)
+        };
+        owner() != Some(0)
+    })
+}
+
+// egui-winit only implements with_taskbar(false) on Windows. Set the EWMH
+// hints before mapping, while the new X11 child is still a root child.
+pub fn skip_taskbar(title: &str) -> Option<()> {
+    if super::window_backend() != Ok(super::WindowBackend::X11) {
+        return None;
+    }
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots[screen].root;
+    let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+    let pid = atom(b"_NET_WM_PID")?;
+    let name = atom(b"_NET_WM_NAME")?;
+    let tree = conn.query_tree(root).ok()?.reply().ok()?;
+    let window = tree.children.into_iter().rev().find(|&window| {
+        let matches = || {
+            let owner = conn
+                .get_property(false, window, pid, AtomEnum::CARDINAL, 0, 1)
+                .ok()?
+                .reply()
+                .ok()?;
+            if owner.value32()?.next()? != std::process::id() {
+                return None;
+            }
+            let label = conn
+                .get_property(false, window, name, AtomEnum::ANY, 0, 256)
+                .ok()?
+                .reply()
+                .ok()?;
+            Some(label.value == title.as_bytes() && label.bytes_after == 0)
+        };
+        matches() == Some(true)
+    })?;
+    set_class(&conn, window);
+    conn.change_property32(
+        PropMode::APPEND,
+        window,
+        atom(b"_NET_WM_STATE")?,
+        AtomEnum::ATOM,
+        &[
+            atom(b"_NET_WM_STATE_SKIP_TASKBAR")?,
+            atom(b"_NET_WM_STATE_SKIP_PAGER")?,
+        ],
+    )
+    .ok()?
+    .check()
+    .ok()
+}
+
+pub(super) fn monitor_bounds(window: Rect, pixels_per_point: f32) -> Option<Rect> {
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots[screen].root;
+    let reply = conn.randr_get_monitors(root, true).ok()?.reply().ok()?;
+    let monitors = reply.monitors.iter().map(|m| {
+        Rect::from_min_size(
+            pos2(f32::from(m.x), f32::from(m.y)),
+            vec2(f32::from(m.width), f32::from(m.height)),
+        )
+    });
+    let monitor = monitor_for_window(window, pixels_per_point, monitors)?;
+    // A bottom panel can be taller than the toast's margin. Respect the
+    // current desktop's reserved space without moving to another monitor.
+    let property = |name: &[u8], offset, count| {
+        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+        if atom == 0 {
+            return None;
+        }
+        conn.get_property(false, root, atom, AtomEnum::CARDINAL, offset, count)
+            .ok()?
+            .reply()
+            .ok()
+    };
+    let desktop = property(b"_NET_CURRENT_DESKTOP", 0, 1)
+        .and_then(|value| value.value32()?.next())
+        .unwrap_or(0);
+    let bottom = desktop
+        .checked_mul(4)
+        .and_then(|offset| property(b"_NET_WORKAREA", offset, 4))
+        .and_then(|value| {
+            let mut fields = value.value32()?;
+            let y = fields.nth(1)? as i32;
+            let height = fields.nth(1)?;
+            Some((y as f32 + height as f32) / pixels_per_point)
+        });
+    Some(toast_area(monitor, bottom))
+}
+
+fn toast_area(mut monitor: Rect, bottom: Option<f32>) -> Rect {
+    if let Some(y) = bottom
+        && y > monitor.top() + 80.0
+        && y < monitor.bottom()
+    {
+        monitor.max.y = y;
+    }
+    monitor
+}
+
+fn monitor_for_window(
+    window: Rect,
+    pixels_per_point: f32,
+    monitors: impl Iterator<Item = Rect>,
+) -> Option<Rect> {
+    // RandR uses desktop pixels, while egui reports the source window in points.
+    let overlap = |monitor: &Rect| monitor.intersect(window).area();
+    monitors
+        .map(|monitor| monitor / pixels_per_point)
+        .filter(|monitor| monitor.intersects(window))
+        .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+}
+
+pub(super) fn keysym(name: &str) -> Option<u32> {
     if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {
         return Some(u32::from(name.as_bytes()[0].to_ascii_lowercase()));
     }
@@ -70,62 +233,15 @@ fn parse(binding: &str) -> Option<(ModMask, u32)> {
     Some((mask, symbol))
 }
 
-#[derive(Default)]
-pub(super) struct Capture {
-    pub text: String,
-    key: Option<Key>,
-    released: bool,
-}
-
-impl Capture {
-    pub fn update(&mut self, input: &egui::InputState) -> Option<Result<Option<String>, Message>> {
-        for event in &input.events {
-            let egui::Event::Key {
-                key,
-                physical_key,
-                pressed,
-                repeat: false,
-                modifiers,
-                ..
-            } = event
-            else {
-                continue;
-            };
-            let key = physical_key.unwrap_or(*key);
-            if key == Key::Escape {
-                return Some(Ok(None));
-            }
-            if *pressed {
-                if self.key.is_some() {
-                    return Some(Err(Message::new("shortcut_one_key")));
-                }
-                let mut parts = Vec::new();
-                if modifiers.ctrl {
-                    parts.push("Ctrl");
-                }
-                if modifiers.alt {
-                    parts.push("Alt");
-                }
-                if modifiers.shift {
-                    parts.push("Shift");
-                }
-                parts.push(key.name());
-                self.text = parts.join("+");
-                if parse(&self.text).is_none() {
-                    return Some(Err(Message::new("shortcut_key_unsupported")));
-                }
-                self.key = Some(key);
-            } else if self.key == Some(key) {
-                self.released = true;
-            }
-        }
-        (self.released && input.modifiers.is_none()).then(|| Ok(Some(self.text.clone())))
-    }
-}
-
 // Dropping the sender stops the listener and releases all grabs on its private connection.
 pub(super) struct Hotkey {
-    _stop: async_channel::Sender<()>,
+    stop: async_channel::Sender<()>,
+}
+
+impl Hotkey {
+    pub fn active(&self) -> bool {
+        !self.stop.is_closed()
+    }
 }
 
 pub(super) fn register(binding: &str, events: Events) -> Result<Hotkey, Message> {
@@ -203,12 +319,35 @@ pub(super) fn register(binding: &str, events: Events) -> Result<Hotkey, Message>
             let _ = closed.recv().await;
         }));
     });
-    Ok(Hotkey { _stop: stop })
+    Ok(Hotkey { stop })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toast_stays_above_panels_and_ignores_unrelated_work_areas() {
+        let monitor = Rect::from_min_size(pos2(0.0, 120.0), vec2(1280.0, 720.0));
+        assert_eq!(
+            toast_area(monitor, Some(784.0)).center_bottom(),
+            pos2(640.0, 784.0)
+        );
+        for bottom in [None, Some(1080.0), Some(90.0)] {
+            assert_eq!(toast_area(monitor, bottom), monitor);
+        }
+    }
+
+    #[test]
+    fn toast_uses_the_monitor_containing_most_of_the_source_window() {
+        let monitors = [
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0)),
+            Rect::from_min_size(pos2(1920.0, 120.0), vec2(1920.0, 1080.0)),
+        ];
+        let source = Rect::from_min_size(pos2(1200.0, 140.0), vec2(500.0, 360.0));
+        let screen = monitor_for_window(source, 1.5, monitors.into_iter()).unwrap();
+        assert_eq!(screen.center_bottom(), pos2(1920.0, 800.0));
+    }
 
     #[test]
     fn parses_shortcuts_without_grabbing_normal_typing() {
@@ -224,38 +363,5 @@ mod tests {
         for invalid in ["", "Ctrl", "Ctrl++O", "A", "Shift+B", "F0", "F36", "Bad+O"] {
             assert_eq!(parse(invalid), None);
         }
-    }
-
-    fn key_event(key: Key, pressed: bool) -> egui::Event {
-        egui::Event::Key {
-            key,
-            physical_key: Some(key),
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
-        }
-    }
-
-    #[test]
-    fn capture_waits_for_modifiers_and_rejects_multiple_keys() {
-        let mut capture = Capture::default();
-        let mut input = egui::InputState::default();
-        input.modifiers = egui::Modifiers::CTRL;
-        input.events = vec![key_event(Key::Y, true), key_event(Key::Y, false)];
-        assert!(capture.update(&input).is_none());
-        assert_eq!(capture.text, "Ctrl+Shift+Y");
-        input.events.clear();
-        input.modifiers = egui::Modifiers::NONE;
-        assert_eq!(
-            capture.update(&input),
-            Some(Ok(Some("Ctrl+Shift+Y".into())))
-        );
-        input.events = vec![key_event(Key::Escape, true)];
-        assert_eq!(Capture::default().update(&input), Some(Ok(None)));
-        input.events = vec![key_event(Key::A, true), key_event(Key::B, true)];
-        assert_eq!(
-            Capture::default().update(&input),
-            Some(Err(Message::new("shortcut_one_key")))
-        );
     }
 }

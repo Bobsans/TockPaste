@@ -15,6 +15,32 @@ pub const GUTTER: i8 = 18;
 // Match Windows 11's standard rounded frame, including at fractional DPI.
 pub const PANEL_RADIUS: u8 = if cfg!(windows) { 8 } else { 12 };
 
+// Leave transparent pixels outside the client-side frame for the drop shadow.
+fn shadow_space() -> i8 {
+    #[cfg(target_os = "linux")]
+    if crate::platform::composited() {
+        return 14;
+    }
+    0
+}
+
+pub fn outer_size(size: [f32; 2]) -> Vec2 {
+    Vec2::from(size) + Vec2::splat(2.0 * f32::from(shadow_space()))
+}
+
+pub fn frame_inset(ctx: &egui::Context) -> i8 {
+    if shadow_space() == 0
+        || ctx.embed_viewports()
+        || ctx.input(|i| {
+            i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true)
+        })
+    {
+        0
+    } else {
+        shadow_space()
+    }
+}
+
 pub fn motion_enabled() -> bool {
     #[cfg(windows)]
     {
@@ -37,10 +63,13 @@ pub fn motion_enabled() -> bool {
 }
 
 pub fn viewport(title: &str, palette: Palette) -> egui::ViewportBuilder {
-    egui::ViewportBuilder::default()
+    let builder = egui::ViewportBuilder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.with_app_id(crate::platform::APP_ID);
+    builder
         .with_title(title)
         .with_decorations(false)
-        .with_transparent(cfg!(windows))
+        .with_transparent(cfg!(windows) || shadow_space() > 0)
         .with_icon(palette.icon())
 }
 
@@ -50,15 +79,19 @@ pub fn child_viewport(
     title: &str,
     preferred_size: [f32; 2],
 ) -> egui::ViewportBuilder {
-    let size = ctx.input(|input| {
+    // The transparent shadow fits inside the desktop margins. Limit the
+    // visible frame first so the shadow never takes space from the form.
+    let visible_size = ctx.input(|input| {
         let size = Vec2::from(preferred_size);
         input.viewport().monitor_size.map_or(size, |monitor| {
             size.min((monitor - vec2(48.0, 90.0)).max(vec2(300.0, 180.0)))
         })
     });
+    let size = outer_size(visible_size.into());
     let mut builder = viewport(title, Palette::current(ctx))
         .with_inner_size(size)
         .with_taskbar(false)
+        .with_window_type(egui::X11WindowType::Utility)
         .with_visible(false)
         .with_resizable(false);
     if let Some(parent) = ctx.input(|input| input.viewport().outer_rect) {
@@ -203,10 +236,20 @@ pub fn title_bar(
     actions: impl FnOnce(&mut Ui),
 ) -> bool {
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    let inset = frame_inset(ctx);
     egui::TopBottomPanel::top("window-title")
-        .exact_height(HEADER_HEIGHT)
+        .exact_height(HEADER_HEIGHT + f32::from(inset))
         .show_separator_line(false)
-        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(GUTTER, 8)))
+        .frame(
+            // TopBottomPanel deducts only inner margins from its exact height.
+            // An outer top margin would reserve the Linux shadow twice.
+            egui::Frame::new().inner_margin(egui::Margin {
+                top: 8 + inset,
+                bottom: 8,
+                left: GUTTER + inset,
+                right: GUTTER + inset,
+            }),
+        )
         .show(ctx, |ui| {
             let mut closed = false;
             ui.horizontal_centered(|ui| {
@@ -259,7 +302,7 @@ pub fn resize_main(ctx: &egui::Context) {
     let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) else {
         return;
     };
-    let rect = ctx.viewport_rect();
+    let rect = ctx.viewport_rect().shrink(f32::from(frame_inset(ctx)));
     let (x, y) = (
         edge(pointer.x, rect.left(), rect.right()),
         edge(pointer.y, rect.top(), rect.bottom()),
@@ -402,6 +445,20 @@ mod tests {
     }
 
     #[test]
+    fn native_title_reserves_the_shadow_only_once() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        crate::views::configure_style(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            title_bar(ctx, Locale::from_code("en"), "Test", false, true, |_| {});
+            assert_eq!(
+                ctx.available_rect().top() - ctx.content_rect().top(),
+                HEADER_HEIGHT + f32::from(frame_inset(ctx))
+            );
+        });
+    }
+
+    #[test]
     fn child_waits_for_first_paint_and_keeps_its_position_when_content_resizes() {
         let ctx = egui::Context::default();
         let id = ViewportId::from_hash_of("test-window");
@@ -415,9 +472,14 @@ mod tests {
             let first = child_viewport(ctx, id, "Test", [500.0, 180.0]);
             let resized = child_viewport(ctx, id, "Test", [500.0, 408.0]);
             assert_eq!(first.visible, Some(false));
-            assert_eq!(first.position, Some(pos2(350.0, 370.0)));
+            assert_eq!(first.window_type, Some(egui::X11WindowType::Utility));
+            assert_eq!(first.taskbar, Some(false));
+            assert_eq!(
+                first.position,
+                Some(pos2(600.0, 460.0) - outer_size([500.0, 180.0]) / 2.0)
+            );
             assert_eq!(resized.position, first.position);
-            assert_eq!(resized.inner_size, Some(vec2(500.0, 408.0)));
+            assert_eq!(resized.inner_size, Some(outer_size([500.0, 408.0])));
         });
     }
 }
@@ -425,6 +487,8 @@ mod tests {
 #[derive(Default)]
 pub struct NativeFrame {
     shown: bool,
+    #[cfg(target_os = "linux")]
+    focus_after_map: Option<std::time::Instant>,
     pub glass: bool,
     opened_at: Option<std::time::Instant>,
     #[cfg(windows)]
@@ -453,8 +517,41 @@ impl NativeFrame {
     pub fn paint_shell(&self, ctx: &egui::Context, transparency: u8) {
         // Paint just one translucent layer across the caption, body and footer.
         let fill = shell_color(ctx.style().visuals.panel_fill, self.glass, transparency);
-        ctx.layer_painter(egui::LayerId::background())
-            .rect_filled(ctx.content_rect(), 0, fill);
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let inset = frame_inset(ctx);
+        let rect = ctx.content_rect().shrink(f32::from(inset));
+        if inset == 0 {
+            painter.rect_filled(rect, 0, fill);
+            #[cfg(target_os = "linux")]
+            if !crate::platform::composited() {
+                // Without a compositor the dialogue has no shadow to separate
+                // its title bar from the parent window's matching background.
+                painter.rect_stroke(
+                    rect,
+                    0,
+                    Stroke::new(1.0_f32, ctx.style().visuals.weak_text_color()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            return;
+        }
+        let shadow = egui::epaint::Shadow {
+            offset: [0, 3],
+            blur: 20,
+            spread: 0,
+            color: Color32::from_black_alpha(95),
+        };
+        painter.add(shadow.as_shape(rect, PANEL_RADIUS));
+        painter.rect(
+            rect,
+            PANEL_RADIUS,
+            fill,
+            Stroke::new(
+                1.0_f32,
+                ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
+            ),
+            egui::StrokeKind::Inside,
+        );
     }
 
     #[cfg(windows)]
@@ -551,16 +648,37 @@ impl NativeFrame {
         #[cfg(not(windows))]
         let _ = (title, owner);
         if !self.shown {
+            #[cfg(target_os = "linux")]
+            if ctx.viewport_id() != crate::views::about_id() {
+                crate::platform::skip_taskbar(title);
+            }
             self.shown = true;
             // eframe processes child viewport commands after swapping its first painted frame.
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
+            #[cfg(target_os = "linux")]
+            if crate::platform::window_backend() == Ok(crate::platform::WindowBackend::X11) {
+                // X11 ignores focus requests until MapNotify reaches winit.
+                self.focus_after_map = Some(std::time::Instant::now());
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(start) = self.focus_after_map {
+            if ctx.input(|i| i.focused) || start.elapsed() >= std::time::Duration::from_millis(250)
+            {
+                self.focus_after_map = None;
+            } else {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
+            }
         }
     }
 
     #[cfg(not(windows))]
-    pub fn show_toast(&mut self, ctx: &egui::Context) {
+    pub fn show_toast(&mut self, ctx: &egui::Context, _title: &str) {
         if !self.shown {
+            #[cfg(target_os = "linux")]
+            crate::platform::skip_taskbar(_title);
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             self.shown = true;
         }

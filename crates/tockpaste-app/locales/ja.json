@@ -190,7 +190,7 @@
     "camera_frame_lost": "カメラの映像が途切れました",
     "camera_format_error": "このカメラの画像形式には対応していません",
     "camera_not_supported": "この環境ではファイルから QR コードをインポートできます",
-    "shortcut_windows_only": "グローバルショートカットは Windows 版で利用できます",
+    "shortcut_set": "ショートカット設定",
     "clipboard_unavailable": "クリップボードを利用できません",
     "clipboard_copy_error": "コードをコピーできませんでした",
     "shortcut_unavailable": "グローバルショートカットを利用できません",

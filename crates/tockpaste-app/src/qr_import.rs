@@ -199,9 +199,7 @@ fn decode_qr_with_zxing(image: &GrayImage) -> Option<Zeroizing<String>> {
         PossibleFormats: Some([BarcodeFormat::QR_CODE].into_iter().collect()),
         ..Default::default()
     };
-    let result = QrReader::default()
-        .decode_with_hints(&mut bitmap, &hints)
-        .ok()?;
+    let result = QrReader.decode_with_hints(&mut bitmap, &hints).ok()?;
     Some(Zeroizing::new(result.getText().to_owned()))
 }
 
