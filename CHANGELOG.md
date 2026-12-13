@@ -2,18 +2,31 @@
 
 ## [Unreleased]
 
-- Plasma can now identify TockPaste when requesting a global shortcut. Cinnamon Wayland and labwc sessions can set a shortcut in TockPaste when the desktop has no shortcut portal.
-- Fixed generic taskbar icons in Budgie, extra task buttons during copying on MATE and Xfce, and black window margins on desktops without compositing.
-- Fixed unnecessary scrolling in record forms after a password validation error. Linux copy notifications now account for space reserved by desktop panels.
-- TockPaste can copy codes in Wayland-only sessions without an X11 clipboard.
-- On Linux, turning off the tray icon no longer ends the session when you close the main window. The shortcut opens the quick panel, and launching TockPaste again restores the main window. Choose **Quit** from the vault menu to exit.
-- Starting Linux with `tockpaste --quick` opens the quick panel directly. If the vault is locked, the panel asks for the master password.
-- New profiles use **Ctrl+Alt+Y** for the quick panel on Windows, Linux, and macOS (Control + Option + Y). Existing profiles retain their saved shortcuts.
+## [0.5.0] — 2026-12-13
+
+TockPaste now supports a global shortcut and a menu bar icon on macOS. New profiles use **Ctrl+Alt+Y** on Windows and Linux or **Control+Option+Y** on macOS to open the quick panel. Existing profiles keep their saved shortcuts.
+
+### Quick access
+
 - Open **Settings** directly from the Windows or Linux tray menu or the new macOS menu bar icon.
-- On GNOME, record a shortcut in TockPaste when the desktop portal cannot assign one. The app now registers its launcher and icon for the dock.
+- On macOS, use the menu bar to open the quick panel, lock the vault, or quit. With the icon enabled, closing the main window removes TockPaste from the Dock and keeps it running.
+- On Linux, running `tockpaste --quick` opens the quick panel directly. If the vault is locked, the panel asks for the master password.
+- On Linux, turning off the tray icon keeps the session alive after you close the main window as long as TockPaste can receive launch requests or a shortcut. Launch TockPaste again to restore the main window. Choose **Quit** from the vault menu to exit.
+
+### Linux desktop integration
+
+- Plasma can now identify TockPaste when requesting a global shortcut. Cinnamon Wayland and labwc sessions can set a shortcut in TockPaste when the desktop has no shortcut portal.
+- TockPaste can copy codes in Wayland-only sessions without an X11 clipboard.
+- On GNOME and Budgie, record a shortcut in TockPaste when the desktop portal cannot assign one. The app now registers its launcher and icon for the dock.
 - Linux windows have rounded corners and shadows. The tray icon has smoother edges, and the quick panel draws its navigation arrows independently of the installed fonts.
 - The Linux archive includes the keyboard libraries for XWayland. With an active tray icon, closing the main window on X11 or XWayland removes it from the dock. Opening the quick panel keeps it out of the dock.
 - **Open TockPaste** and **Settings** restore the main window from the tray, including on native Wayland.
+
+### Fixes and performance
+
+- Importing only duplicates no longer copies the entire record list into memory a second time.
+- Fixed unnecessary scrolling in record forms after a password validation error. Linux copy notifications now account for space reserved by desktop panels.
+- Fixed generic taskbar icons in Budgie, extra task buttons during copying on MATE and Xfce, and black window margins on desktops without compositing.
 - Fixed a delay before the dock icon appeared after opening Settings from the Ubuntu tray.
 - On Linux, TockPaste now falls back to native Wayland if the X11 keyboard library is missing. On X11-only desktops, the startup message identifies the missing package.
 - Fixed a freeze when opening the quick panel on Wayland while the main window was covered.
