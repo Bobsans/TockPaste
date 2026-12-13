@@ -139,6 +139,8 @@
     "security": "Bezpieczeństwo",
     "done": "Gotowe",
     "quick_access": "Szybki dostęp",
+    "autostart": "Uruchamiaj w tle po zalogowaniu",
+    "autostart_error": "Nie udało się skonfigurować autostartu",
     "show_tray_icon": "Pokazuj ikonę w zasobniku systemowym",
     "tray_icon_error": "Nie udało się zmienić widoczności ikony w zasobniku systemowym",
     "password_per_code": "Wymagaj hasła dla każdego kodu",

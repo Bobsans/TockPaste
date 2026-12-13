@@ -1,6 +1,7 @@
-mod desktop;
+pub(super) mod desktop;
 mod gnome;
 mod labwc;
+pub(super) mod login;
 mod portal;
 mod quick;
 mod tray;
@@ -82,14 +83,14 @@ enum Event {
 
 #[derive(Clone)]
 struct Events {
-    ctx: egui::Context,
+    ctx: super::UiContext,
     tx: mpsc::Sender<Event>,
 }
 
 impl Events {
     fn send(&self, event: Event) {
         if self.tx.send(event).is_ok() {
-            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
+            self.ctx.wake();
         }
     }
 }
@@ -114,7 +115,7 @@ pub struct Platform {
 
 impl Platform {
     pub(super) fn copy_wayland(&self, code: &str) {
-        self.events.ctx.copy_text(code.to_owned());
+        self.events.ctx.get().copy_text(code.to_owned());
     }
 
     pub fn copy_toast_anchor(ctx: &egui::Context) -> Option<egui::Pos2> {
@@ -133,10 +134,13 @@ impl Platform {
             })
     }
 
-    pub fn new(ctx: &egui::Context, prefs: &Preferences, locale: Locale) -> Self {
+    pub fn attach(ctx: &egui::Context) {
         if window_backend() == Ok(WindowBackend::Wayland) && !ctx.embed_viewports() {
             ctx.add_plugin(wayland::RestoreWindow::default());
         }
+    }
+
+    pub fn new(ctx: &super::UiContext, prefs: &Preferences, locale: Locale) -> Self {
         let (tx, rx) = mpsc::channel();
         let events = Events {
             ctx: ctx.clone(),
@@ -318,7 +322,7 @@ impl Platform {
 
     pub fn take_hotkey_capture(&mut self) -> Option<Result<Option<String>, Message>> {
         let capture = self.capture.as_mut()?;
-        let result = self.events.ctx.input(|input| capture.update(input))?;
+        let result = self.events.ctx.get().input(|input| capture.update(input))?;
         self.capture = None;
         Some(result)
     }

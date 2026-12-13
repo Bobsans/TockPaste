@@ -139,6 +139,8 @@
     "security": "セキュリティ",
     "done": "完了",
     "quick_access": "クイックアクセス",
+    "autostart": "ログイン時にバックグラウンドで起動",
+    "autostart_error": "自動起動を設定できませんでした",
     "show_tray_icon": "システムトレイにアイコンを表示",
     "tray_icon_error": "システムトレイのアイコンの表示を変更できませんでした",
     "password_per_code": "コードごとにパスワードを要求",

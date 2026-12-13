@@ -139,6 +139,8 @@
     "security": "Sicherheit",
     "done": "Fertig",
     "quick_access": "Schnellzugriff",
+    "autostart": "Bei Anmeldung im Hintergrund starten",
+    "autostart_error": "Autostart konnte nicht eingerichtet werden",
     "show_tray_icon": "Symbol im Infobereich anzeigen",
     "tray_icon_error": "Die Sichtbarkeit des Symbols im Infobereich konnte nicht geändert werden",
     "password_per_code": "Passwort für jeden Code anfordern",

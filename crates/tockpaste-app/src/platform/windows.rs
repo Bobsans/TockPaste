@@ -45,7 +45,7 @@ use crate::palette::Palette;
 use crate::preferences::Preferences;
 
 use super::Command;
-use super::windows_event_loop::repaint_hidden_window;
+use super::event_loop::repaint_hidden_window;
 use super::windows_hotkey::{Capture, Shortcut};
 use super::windows_tray::{TrayIcon, set_taskbar_icon};
 
@@ -59,7 +59,7 @@ static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
 pub struct SingleInstance(OwnedHandle);
 
 impl SingleInstance {
-    pub fn acquire() -> io::Result<Option<Self>> {
+    pub fn acquire(background: bool) -> io::Result<Option<Self>> {
         let mutex = unsafe { CreateMutexW(null(), 0, w!("Local\\TockPaste.SingleInstance")) };
         if mutex.is_null() {
             return Err(io::Error::last_os_error());
@@ -73,7 +73,7 @@ impl SingleInstance {
                 WAIT_FAILED => return Err(io::Error::last_os_error()),
                 _ => {}
             }
-            if Self::request_open() || Instant::now() >= deadline {
+            if background || Self::request_open() || Instant::now() >= deadline {
                 return Ok(None);
             }
             // A concurrent launch can hold the mutex before its window is ready.
@@ -112,7 +112,7 @@ pub struct Platform {
 }
 
 impl Platform {
-    pub fn new(ctx: &egui::Context, preferences: &Preferences, locale: Locale) -> Self {
+    pub fn new(ctx: &super::UiContext, preferences: &Preferences, locale: Locale) -> Self {
         let wake = Arc::new(Wake {
             ctx: ctx.clone(),
             main_window: AtomicIsize::new(0),
@@ -192,7 +192,7 @@ impl Platform {
         {
             let window = handle.hwnd.get();
             if self.wake.main_window.swap(window, Ordering::Relaxed) != window {
-                set_taskbar_icon(window as HWND, Palette::current(&self.wake.ctx));
+                set_taskbar_icon(window as HWND, Palette::current(self.wake.ctx.get()));
             }
         }
     }
@@ -363,7 +363,7 @@ impl Platform {
 }
 
 pub(super) struct Wake {
-    ctx: egui::Context,
+    ctx: super::UiContext,
     main_window: AtomicIsize,
     open_requested: AtomicBool,
     clipboard_timer_elapsed: AtomicBool,
@@ -376,7 +376,7 @@ impl Wake {
         if !window.is_null() && unsafe { IsWindowVisible(window) == 0 || IsIconic(window) != 0 } {
             repaint_hidden_window(window);
         } else {
-            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
+            self.ctx.wake();
         }
     }
 }
@@ -455,7 +455,7 @@ impl EventWindow {
             .is_ok();
         self.clipboard_timer_armed.set(armed);
         if !armed {
-            self.wake.ctx.request_repaint_after_for(
+            self.wake.ctx.get().request_repaint_after_for(
                 delay.max(Duration::from_millis(32)),
                 egui::ViewportId::ROOT,
             );
@@ -587,7 +587,11 @@ fn native_tray_visibility_roundtrip() {
         hotkey: String::new(),
         ..Default::default()
     };
-    let platform = Platform::new(&egui::Context::default(), &prefs, Locale::from_code("ru"));
+    let platform = Platform::new(
+        &super::UiContext::from(&egui::Context::default()),
+        &prefs,
+        Locale::from_code("ru"),
+    );
     let tray = platform.tray.as_ref().expect("tray window");
     assert!(!tray.is_visible());
     assert!(platform.can_run_in_background());

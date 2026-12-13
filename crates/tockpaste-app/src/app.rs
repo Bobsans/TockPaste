@@ -60,6 +60,8 @@ pub enum Dialog {
 
 pub struct TockPaste {
     pub preferences: Preferences,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub autostart: Option<Result<bool, ()>>,
     locale: Locale,
     pub page: Page,
     pub path: Option<PathBuf>,
@@ -86,12 +88,23 @@ pub struct TockPaste {
     copy_toast: Option<CopyToast>,
     pub copied: Option<(usize, Instant)>,
     job: Option<Job>,
+    startup_commands: Vec<Command>,
+    waiting_for_main: bool,
     root_visible: bool,
     exiting: bool,
 }
 
 impl TockPaste {
+    #[cfg(test)]
     pub fn new(ctx: &egui::Context, preferences: Preferences) -> Self {
+        Self::with_startup(ctx, preferences, None)
+    }
+
+    fn with_startup(
+        ctx: &egui::Context,
+        preferences: Preferences,
+        startup: Option<(Platform, Vec<Command>)>,
+    ) -> Self {
         let locale = Locale::from_code(&preferences.language);
         let path = preferences.last_file.clone().or_else(|| {
             data_directory()
@@ -101,12 +114,20 @@ impl TockPaste {
         preferences.appearance.apply(ctx);
         preferences.palette.install(ctx);
         crate::views::configure_localized_style(ctx, locale);
-        let platform = Platform::new(ctx, &preferences, locale);
-        let dialog = path
-            .as_ref()
-            .map(|_| Dialog::Unlock(PasswordEntry::default()));
+        #[cfg(target_os = "linux")]
+        Platform::attach(ctx);
+        let background = startup.is_some();
+        let (platform, startup_commands) = startup.unwrap_or_else(|| {
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            let ctx = &crate::platform::UiContext::from(ctx);
+            (Platform::new(ctx, &preferences, locale), Vec::new())
+        });
+        let dialog =
+            (!background && path.is_some()).then(|| Dialog::Unlock(PasswordEntry::default()));
         Self {
             preferences,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            autostart: None,
             locale,
             page: Page::Entries,
             path,
@@ -118,7 +139,7 @@ impl TockPaste {
             dialog_error: None,
             focus_dialog: true,
             #[cfg(windows)]
-            try_dialog_hello: true,
+            try_dialog_hello: !background,
             hotkey_capture_error: None,
             quick: None,
             flash: None,
@@ -133,7 +154,9 @@ impl TockPaste {
             copy_toast: None,
             copied: None,
             job: None,
-            root_visible: true,
+            startup_commands,
+            waiting_for_main: background,
+            root_visible: !background,
             exiting: false,
         }
     }
@@ -255,9 +278,23 @@ impl TockPaste {
         &self.preferences.hotkey
     }
 
+    fn open_main(&mut self, ctx: &egui::Context) {
+        if self.waiting_for_main
+            && self.path.is_some()
+            && self.vault.is_none()
+            && self.dialog.is_none()
+            && !self.busy()
+        {
+            self.page = Page::Entries;
+            self.set_dialog(Dialog::Unlock(PasswordEntry::default()));
+        }
+        self.show_root(ctx);
+    }
+
     pub fn show_root(&mut self, ctx: &egui::Context) {
         #[cfg(target_os = "macos")]
         self.platform.set_dock_visible(true);
+        self.waiting_for_main = false;
         self.root_visible = true;
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd_to(
@@ -366,10 +403,25 @@ impl TockPaste {
         if self.exiting {
             return;
         }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if self.page != Page::Settings
+            || ctx.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::WindowFocused(true)))
+            })
+        {
+            self.autostart = None;
+        }
         self.root_frame.root(frame, ctx.style().visuals.dark_mode);
         #[cfg(windows)]
         self.platform.bind_main_window(frame);
-        for command in self.platform.poll() {
+        let mut commands = std::mem::take(&mut self.startup_commands);
+        commands.extend(self.platform.poll());
+        if !self.root_visible && ctx.cumulative_frame_nr() == 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        for command in commands {
             #[cfg(windows)]
             if self.tray_menu.take().is_some() {
                 ctx.send_viewport_cmd_to(
@@ -385,7 +437,7 @@ impl TockPaste {
                 Command::TrayMenu(point) => {
                     self.tray_menu = Some(crate::views::tray::TrayMenu::new(point));
                 }
-                Command::Open => self.show_root(ctx),
+                Command::Open => self.open_main(ctx),
                 Command::Settings => self.open_settings(ctx),
                 #[cfg(target_os = "linux")]
                 Command::StartQuick => self.start_quick(ctx),
@@ -399,7 +451,11 @@ impl TockPaste {
             }
         }
         #[cfg(target_os = "linux")]
-        if !self.root_visible && self.quick.is_none() && !self.platform.can_run_in_background() {
+        if !self.root_visible
+            && !self.waiting_for_main
+            && self.quick.is_none()
+            && !self.platform.can_run_in_background()
+        {
             self.show_root(ctx);
         }
         if !self.quick_busy() {
@@ -446,8 +502,16 @@ thread_local! {
 pub struct Desktop(Rc<RefCell<TockPaste>>);
 
 impl Desktop {
-    pub fn new(ctx: &egui::Context, preferences: Preferences) -> Self {
-        let app = Rc::new(RefCell::new(TockPaste::new(ctx, preferences)));
+    pub fn new(
+        ctx: &egui::Context,
+        preferences: Preferences,
+        startup: Option<(Platform, Vec<Command>)>,
+    ) -> Self {
+        let app = Rc::new(RefCell::new(TockPaste::with_startup(
+            ctx,
+            preferences,
+            startup,
+        )));
         DESKTOP_APP.with_borrow_mut(|current| *current = Rc::downgrade(&app));
         Self(app)
     }
@@ -533,6 +597,41 @@ pub fn display_path(path: &Path) -> String {
         }
     }
     text.into_owned()
+}
+
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+#[test]
+fn login_waits_for_explicit_vault_access() {
+    let ctx = egui::Context::default();
+    let prefs = Preferences {
+        last_file: Some("example.tockpaste".into()),
+        show_tray_icon: false,
+        hotkey: String::new(),
+        ..Default::default()
+    };
+    let platform = Platform::new(
+        &crate::platform::UiContext::from(&ctx),
+        &prefs,
+        Locale::from_code("en"),
+    );
+    let mut app = TockPaste::with_startup(&ctx, prefs, Some((platform, Vec::new())));
+    assert!(!app.root_visible && !app.busy());
+    assert!(app.vault.is_none() && app.dialog.is_none() && app.quick.is_none());
+    #[cfg(windows)]
+    assert!(!app.try_dialog_hello);
+
+    app.open_quick(&ctx);
+    assert!(!app.root_visible && app.dialog.is_none());
+    assert!(app.quick.is_some() && app.quick_vault().is_none());
+    #[cfg(windows)]
+    assert!(app.quick.as_ref().unwrap().try_hello);
+    app.close_quick();
+    assert!(!app.root_visible && app.dialog.is_none());
+
+    app.open_main(&ctx);
+    assert!(app.root_visible && matches!(app.dialog, Some(Dialog::Unlock(_))));
+    #[cfg(windows)]
+    assert!(app.try_dialog_hello);
 }
 
 #[cfg(all(test, windows))]

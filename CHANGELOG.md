@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-13
+
+TockPaste can now start in the background when you sign in to Windows, Linux, or macOS. Turn on **Settings → Application → Start in the background at login**. The option is off by default.
+
+- Your vault stays locked at login. TockPaste waits until you open the vault or the quick panel before asking for your master password or Windows Hello.
+- Use your usual shortcut to open the quick panel directly. You can also open Settings from the tray or menu bar without unlocking the vault.
+- On Wayland, TockPaste defers requests for a new global shortcut until you choose to set one in Settings.
+
+If you move TockPaste to another folder, turn on the option again from the new location.
+
 ## [0.5.0] — 2026-12-13
 
 TockPaste now supports a global shortcut and a menu bar icon on macOS. New profiles use **Ctrl+Alt+Y** on Windows and Linux or **Control+Option+Y** on macOS to open the quick panel. Existing profiles keep their saved shortcuts.

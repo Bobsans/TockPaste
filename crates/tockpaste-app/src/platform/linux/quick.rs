@@ -23,7 +23,7 @@ fn requested() -> bool {
         .is_some_and(|arg| arg == "--quick")
 }
 
-pub fn forward_launch() -> bool {
+pub fn forward_launch(background: bool) -> bool {
     let method = if requested() {
         "ShowQuickPanel"
     } else {
@@ -31,10 +31,15 @@ pub fn forward_launch() -> bool {
     };
     let forwarded = async_io::block_on(async {
         let connection = zbus::Connection::session().await?;
+        if background {
+            let bus = zbus::fdo::DBusProxy::new(&connection).await?;
+            let name = zbus::names::WellKnownName::from_static_str_unchecked(NAME);
+            return Ok(bus.name_has_owner(name.into()).await?);
+        }
         let proxy = zbus::Proxy::new(&connection, NAME, PATH, NAME).await?;
-        proxy.call::<_, _, ()>(method, &()).await
+        proxy.call::<_, _, ()>(method, &()).await.map(|_| true)
     })
-    .is_ok();
+    .unwrap_or(false);
     if !forwarded {
         super::wayland::restore_xwayland_display();
     }

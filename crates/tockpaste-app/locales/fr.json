@@ -139,6 +139,8 @@
     "security": "Sécurité",
     "done": "Terminé",
     "quick_access": "Accès rapide",
+    "autostart": "Démarrer en arrière-plan à la connexion",
+    "autostart_error": "Impossible de configurer le démarrage automatique",
     "show_tray_icon": "Afficher l’icône dans la zone de notification",
     "tray_icon_error": "Impossible de modifier la visibilité de l’icône de notification",
     "password_per_code": "Exiger un mot de passe pour chaque code",

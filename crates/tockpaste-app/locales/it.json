@@ -139,6 +139,8 @@
     "security": "Sicurezza",
     "done": "Fine",
     "quick_access": "Accesso rapido",
+    "autostart": "Avvia in background all’accesso",
+    "autostart_error": "Impossibile configurare l’avvio automatico",
     "show_tray_icon": "Mostra icona nell’area di notifica",
     "tray_icon_error": "Impossibile cambiare la visibilità dell’icona di notifica",
     "password_per_code": "Richiedi la password per ogni codice",

@@ -139,6 +139,8 @@
     "security": "安全",
     "done": "完成",
     "quick_access": "快速访问",
+    "autostart": "登录时在后台自动启动",
+    "autostart_error": "无法设置自动启动",
     "show_tray_icon": "在系统托盘显示图标",
     "tray_icon_error": "无法更改系统托盘图标的显示状态",
     "password_per_code": "每次获取验证码时都要求输入密码",

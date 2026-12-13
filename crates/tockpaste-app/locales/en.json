@@ -139,6 +139,8 @@
     "security": "Security",
     "done": "Done",
     "quick_access": "Quick access",
+    "autostart": "Start in the background at login",
+    "autostart_error": "Could not configure startup at login",
     "show_tray_icon": "Show icon in system tray",
     "tray_icon_error": "Could not change system tray icon visibility",
     "password_per_code": "Require a password for every code",

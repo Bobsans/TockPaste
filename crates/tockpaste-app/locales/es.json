@@ -139,6 +139,8 @@
     "security": "Seguridad",
     "done": "Listo",
     "quick_access": "Acceso rápido",
+    "autostart": "Iniciar en segundo plano al iniciar sesión",
+    "autostart_error": "No se pudo configurar el inicio automático",
     "show_tray_icon": "Mostrar icono en la bandeja del sistema",
     "tray_icon_error": "No se pudo cambiar la visibilidad del icono de la bandeja",
     "password_per_code": "Pedir contraseña para cada código",

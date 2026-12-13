@@ -42,6 +42,10 @@ On any platform, click the magnifying glass in the title bar to open the quick p
 - **Offline?** TockPaste generates codes, searches records, and reads QR codes locally.
 - **Shared computer?** Enable **Require a password for every code**. On Windows, you can also unlock with Windows Hello and open the panel while TockPaste runs in the tray.
 
+### Start at login
+
+Turn on **Settings → Application → Start in the background at login** to launch TockPaste when you sign in. The vault stays locked. Open TockPaste or use the quick panel shortcut when you need a code. Only then will TockPaste ask for your password or Windows Hello. If you move the executable, turn the option on again from its new location.
+
 ### Linux shortcuts and system tray
 
 On Wayland, confirm the shortcut in the system dialog. If the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) does not assign a shortcut, GNOME and Budgie users can choose **Settings → Application → Quick access → Set shortcut**. Recording a combination creates a custom shortcut for the current executable in that desktop. If you move the app, record the shortcut again. Other desktops can bind `/full/path/to/tockpaste --quick` manually.

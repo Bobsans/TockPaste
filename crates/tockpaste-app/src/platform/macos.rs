@@ -1,6 +1,5 @@
 use super::{Command, Locale, Message, capture::Capture};
 use crate::{palette::Palette, preferences::Preferences};
-use eframe::egui;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
 use objc2_app_kit::{
@@ -12,14 +11,14 @@ use std::cell::RefCell;
 use std::sync::mpsc;
 
 struct MenuState {
-    ctx: egui::Context,
+    ctx: super::UiContext,
     pending: RefCell<Vec<Command>>,
 }
 
 pub struct Platform {
     pub(super) clipboard: Option<arboard::Clipboard>,
     tray: Option<Tray>,
-    ctx: egui::Context,
+    ctx: super::UiContext,
     manager: Option<GlobalHotKeyManager>,
     shortcut: Option<HotKey>,
     pressed: mpsc::Receiver<u32>,
@@ -28,14 +27,14 @@ pub struct Platform {
 }
 
 impl Platform {
-    pub fn new(ctx: &egui::Context, prefs: &Preferences, locale: Locale) -> Self {
+    pub fn new(ctx: &super::UiContext, prefs: &Preferences, locale: Locale) -> Self {
         let (tx, pressed) = mpsc::channel();
         let manager = MainThreadMarker::new().and_then(|_| GlobalHotKeyManager::new().ok());
         if manager.is_some() {
             let repaint = ctx.clone();
             GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
                 if event.state() == HotKeyState::Pressed && tx.send(event.id()).is_ok() {
-                    repaint.request_repaint_of(egui::ViewportId::ROOT);
+                    repaint.wake();
                 }
             }));
         }
@@ -112,7 +111,7 @@ impl Platform {
     }
     pub fn take_hotkey_capture(&mut self) -> Option<Result<Option<String>, Message>> {
         let capture = self.capture.as_mut()?;
-        let result = self.ctx.input(|input| capture.update(input))?;
+        let result = self.ctx.get().input(|input| capture.update(input))?;
         self.capture = None;
         Some(result)
     }
@@ -171,7 +170,7 @@ define_class!(
                     NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true);
                 }
                 self.ivars().pending.borrow_mut().push(command);
-                self.ivars().ctx.request_repaint_of(egui::ViewportId::ROOT);
+                self.ivars().ctx.wake();
             }
         }
     }
@@ -185,7 +184,7 @@ pub(super) struct Tray {
 }
 
 impl Tray {
-    pub fn new(ctx: &egui::Context, prefs: &Preferences, locale: Locale) -> Option<Self> {
+    pub fn new(ctx: &super::UiContext, prefs: &Preferences, locale: Locale) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let target = MenuTarget::alloc(mtm).set_ivars(MenuState {
             ctx: ctx.clone(),

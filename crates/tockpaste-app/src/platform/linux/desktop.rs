@@ -37,12 +37,7 @@ fn install(data: &Path, exe: &Path, palette: Palette) -> io::Result<()> {
     if executable.contains(['\n', '\r']) || icon_path.contains(['\n', '\r']) {
         return Ok(());
     }
-    let command = executable
-        .replace('\\', "\\\\\\\\")
-        .replace('"', "\\\\\"")
-        .replace('`', "\\\\`")
-        .replace('$', "\\\\$")
-        .replace('%', "%%");
+    let command = escape_exec(executable);
     let icon_path = icon_path.replace('\\', "\\\\");
     let contents = format!(
         "{HEADER}Type=Application\nName=TockPaste\nExec=\"{command}\"\nIcon={icon_path}\nStartupWMClass={APP_ID}\nStartupNotify=false\nTerminal=false\nCategories=Utility;Security;\n"
@@ -51,7 +46,16 @@ fn install(data: &Path, exe: &Path, palette: Palette) -> io::Result<()> {
     write_changed(&entry, contents.as_bytes())
 }
 
-fn write_changed(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn escape_exec(executable: &str) -> String {
+    executable
+        .replace('\\', "\\\\\\\\")
+        .replace('"', "\\\\\"")
+        .replace('`', "\\\\`")
+        .replace('$', "\\\\$")
+        .replace('%', "%%")
+}
+
+pub(crate) fn write_changed(path: &Path, data: &[u8]) -> io::Result<()> {
     if fs::read(path).is_ok_and(|bytes| bytes == data) {
         return Ok(());
     }

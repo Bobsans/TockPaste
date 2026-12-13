@@ -15,21 +15,21 @@ pub use linux::{
     skip_taskbar, window_backend,
 };
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod autostart;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod event_loop;
 #[cfg(windows)]
 mod windows;
-#[cfg(windows)]
-mod windows_event_loop;
 #[cfg(windows)]
 mod windows_hotkey;
 #[cfg(windows)]
 mod windows_tray;
 
-#[cfg(not(windows))]
-pub use eframe::run_native;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub use event_loop::{UiContext, run_native};
 #[cfg(windows)]
 pub use windows::{Platform, SingleInstance};
-#[cfg(windows)]
-pub use windows_event_loop::run_native;
 
 #[derive(Clone, Copy)]
 pub enum Command {

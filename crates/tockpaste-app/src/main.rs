@@ -13,13 +13,17 @@ mod views;
 mod window;
 
 fn main() -> eframe::Result {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    let background = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--background");
     #[cfg(target_os = "linux")]
-    if platform::forward_launch() {
+    if platform::forward_launch(background) {
         return Ok(());
     }
 
     #[cfg(windows)]
-    let Some(_instance) = platform::SingleInstance::acquire()
+    let Some(_instance) = platform::SingleInstance::acquire(background)
         .map_err(|error| eframe::Error::AppCreation(error.into()))?
     else {
         return Ok(());
@@ -52,13 +56,18 @@ fn main() -> eframe::Result {
         centered: !cfg!(windows),
         ..Default::default()
     };
-    platform::run_native(
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    return platform::run_native(options, preferences, background);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    eframe::run_native(
         "TockPaste",
         options,
         Box::new(move |creation| {
-            #[cfg(target_os = "linux")]
-            platform::identify_main(creation);
-            Ok(Box::new(app::Desktop::new(&creation.egui_ctx, preferences)))
+            Ok(Box::new(app::Desktop::new(
+                &creation.egui_ctx,
+                preferences,
+                None,
+            )))
         }),
     )
 }

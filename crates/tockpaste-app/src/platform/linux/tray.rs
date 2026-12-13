@@ -223,7 +223,7 @@ mod tests {
         let mut tray = Tray {
             watcher_reported: Cell::new(false),
             events: Events {
-                ctx: Default::default(),
+                ctx: crate::platform::UiContext::from(&eframe::egui::Context::default()),
                 tx,
             },
             state: State {

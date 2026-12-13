@@ -97,6 +97,8 @@ pub(crate) fn semibold(size: f32) -> FontId {
 pub(crate) enum ActionIcon {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     Window,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    Power,
     #[cfg(any(windows, target_os = "linux"))]
     Exit,
     Folder,
@@ -136,6 +138,8 @@ impl ActionIcon {
         match self {
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Self::Window => '\u{e12f}',
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            Self::Power => '\u{e143}',
             #[cfg(any(windows, target_os = "linux"))]
             Self::Exit => '\u{e111}',
             Self::Folder => '\u{e246}',

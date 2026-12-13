@@ -139,6 +139,8 @@
     "security": "Güvenlik",
     "done": "Bitti",
     "quick_access": "Hızlı erişim",
+    "autostart": "Oturum açıldığında arka planda başlat",
+    "autostart_error": "Otomatik başlatma ayarlanamadı",
     "show_tray_icon": "Sistem tepsisinde simge göster",
     "tray_icon_error": "Tepsi simgesinin görünürlüğü değiştirilemedi",
     "password_per_code": "Her kod için parola iste",

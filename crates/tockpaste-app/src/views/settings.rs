@@ -227,13 +227,13 @@ impl TockPaste {
                         let spacing = ui.spacing_mut();
                         spacing.interact_size.y = 36.0;
                         spacing.button_padding.y = if compact { 5.0 } else { 7.0 };
-                        let has_tray = cfg!(any(windows, target_os = "linux", target_os = "macos"));
-                        let tray_height = if has_tray { 36.0 } else { 0.0 };
-                        let gaps = if has_tray { 12.0 } else { 11.0 };
+                        let desktop = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+                        let desktop_height = if desktop { 72.0 } else { 0.0 };
+                        let gaps = if desktop { 13.0 } else { 11.0 };
                         spacing.item_spacing.y = if compact {
-                            ((height - 349.0 - tray_height) / gaps).clamp(2.0, 11.0)
+                            ((height - 349.0 - desktop_height) / gaps).clamp(2.0, 11.0)
                         } else {
-                            ((height - 346.0 - tray_height) / gaps).clamp(6.0, 17.0)
+                            ((height - 346.0 - desktop_height) / gaps).clamp(6.0, 17.0)
                         };
                         ui.label(RichText::new(locale.text("application")).font(semibold(18.0)));
                         self.application_settings(ui, locale);
@@ -310,6 +310,24 @@ impl TockPaste {
         self.hotkey_setting(ui);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
+            use crate::platform::autostart;
+            let label = locale.text("autostart");
+            setting_row(ui, ActionIcon::Power, label, |ui| {
+                let state = *self
+                    .autostart
+                    .get_or_insert_with(|| autostart::enabled().map_err(|_| ()));
+                let mut enabled = state.unwrap_or(false);
+                let toggle = switch(ui, &mut enabled, state.is_ok(), label);
+                if state.is_err() {
+                    toggle.on_disabled_hover_text(locale.text("autostart_error"));
+                } else if toggle.changed() {
+                    if autostart::set(enabled).is_ok() {
+                        self.autostart = Some(Ok(enabled));
+                    } else {
+                        self.flash = Some((crate::locale::Message::new("autostart_error"), true));
+                    }
+                }
+            });
             let label = locale.text("show_tray_icon");
             setting_row(ui, ActionIcon::Window, label, |ui| {
                 let mut visible = self.preferences.show_tray_icon;

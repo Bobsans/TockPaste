@@ -64,6 +64,27 @@ async fn listen(
     let activated = portal.receive_activated().await?;
     let changed = portal.receive_shortcuts_changed().await?;
     let closed = session.receive_closed().await?;
+    // A first-time BindShortcuts may open a permission dialog. During login
+    // only restore a binding the user has already approved.
+    if events.ctx.waiting_for_ui() {
+        let saved = portal
+            .list_shortcuts(&session)
+            .await
+            .and_then(|request| request.response())
+            .ok()
+            .and_then(|result| binding(result.shortcuts()));
+        if saved.is_none() {
+            if let Some(settings) = settings.take() {
+                let _ = session.close().await;
+                events.send(Event::CustomShortcut(settings, None));
+                return Ok(());
+            }
+            events.send(Event::Binding(None));
+            if configure.recv().await.is_err() {
+                return Ok(());
+            }
+        }
+    }
     // ListShortcuts can return a previous session's bindings. Bind once per new
     // session and use the compositor's actual shortcut description in the UI.
     let shortcut = NewShortcut::new(QUICK, format!("TockPaste · {}", locale.text("quick_panel")))
