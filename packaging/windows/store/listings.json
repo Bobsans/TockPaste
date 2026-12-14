@@ -1,0 +1,272 @@
+{
+  "en": {
+    "short": "Copy a sign-in code without reaching for your phone. TockPaste is a free, offline TOTP authenticator for Windows.",
+    "description": "Press Ctrl+Alt+Y, type a few letters of the service or account, then press Enter. TockPaste copies the code to your clipboard. Paste it yourself with Ctrl+V. If the code has less than three seconds left, TockPaste waits for the next one.\n\nAdd accounts from a QR image, a setup link or a secret key. You can also import TOTP accounts from Google Authenticator and review the list before saving.\n\nYour accounts live in an encrypted file you control. No sign-up or cloud sync is required. Unlock with a master password or set up Windows Hello on a compatible PC. Keep a backup and your master password so you can open the vault on another device.",
+    "features": [
+      "Offline TOTP codes with a countdown",
+      "Customizable global shortcut and quick search",
+      "QR import with a preview of the accounts",
+      "Optional Windows Hello and per-code unlocking",
+      "Encrypted backups and five color palettes"
+    ],
+    "captions": [
+      "Check which account is selected and how much time is left before copying a code.",
+      "Type a few letters, choose a match with the arrow keys and press Enter to copy.",
+      "Review the accounts and code settings before confirming a QR import.",
+      "Choose a shortcut, a theme and when to unlock your vault.",
+      "Find work accounts across services by searching for part of an email address."
+    ]
+  },
+  "ru": {
+    "short": "Копируйте коды для входа, не отвлекаясь на телефон. TockPaste — бесплатное приложение для генерации кодов TOTP на Windows. Работает без интернета.",
+    "description": "Нажмите Ctrl+Alt+Y, введите несколько букв из названия сервиса или имени аккаунта и нажмите Enter. TockPaste скопирует код в буфер обмена. Вставьте его сами с помощью Ctrl+V. Если до смены кода осталось меньше трёх секунд, приложение дождётся нового.\n\nДобавьте аккаунт по изображению с QR-кодом, ссылке для настройки или секретному ключу. Можно перенести записи TOTP из Google Authenticator и проверить список перед сохранением.\n\nАккаунты хранятся в зашифрованном файле на вашем компьютере. Регистрация не нужна, облачной синхронизации нет. Для разблокировки используйте мастер-пароль или настройте Windows Hello на совместимом устройстве. Сохраните резервную копию и мастер-пароль, чтобы открыть хранилище на другом компьютере.",
+    "features": [
+      "Коды TOTP с обратным отсчётом без подключения к интернету",
+      "Быстрый поиск по настраиваемому сочетанию клавиш",
+      "Проверка записей перед импортом из QR-кода",
+      "Windows Hello и разблокировка для каждого кода по выбору",
+      "Зашифрованные резервные копии и пять цветовых палитр"
+    ],
+    "captions": [
+      "Перед копированием проверьте аккаунт и оставшееся время действия кода.",
+      "Введите несколько букв, выберите запись стрелками и нажмите Enter, чтобы скопировать код.",
+      "Проверьте аккаунты и параметры кодов перед подтверждением импорта.",
+      "Выберите сочетание клавиш, тему и способ разблокировки.",
+      "Найдите рабочие аккаунты в разных сервисах по части адреса электронной почты."
+    ]
+  },
+  "be": {
+    "short": "Капіруйце коды для ўваходу без тэлефона. TockPaste бясплатна стварае коды TOTP у Windows і працуе без інтэрнэту.",
+    "description": "Націсніце Ctrl+Alt+Y, увядзіце некалькі літар з назвы сэрвісу або ўліковага запісу і націсніце Enter. TockPaste скапіруе код у буфер абмену. Устаўце яго з дапамогай Ctrl+V. Калі засталося менш за тры секунды, праграма пачакае новага кода.\n\nДадавайце ўліковыя запісы з выявы з QR-кодам, спасылкі для наладкі або сакрэтнага ключа. Можна імпартаваць запісы TOTP з Google Authenticator і праверыць спіс перад захаваннем.\n\nЗапісы захоўваюцца ў зашыфраваным файле на вашым камп’ютары. Рэгістрацыя не патрэбная, сінхранізацыі з воблакам няма. Выкарыстоўвайце галоўны пароль або Windows Hello на сумяшчальнай прыладзе. Захавайце рэзервовую копію і галоўны пароль для пераносу сховішча.",
+    "features": [
+      "Аўтаномныя коды TOTP са зваротным адлікам",
+      "Хуткі пошук праз уласнае спалучэнне клавіш",
+      "Прагляд запісаў перад імпартам з QR-кода",
+      "Windows Hello і разблакіроўка для кожнага кода на выбар",
+      "Зашыфраваныя рэзервовыя копіі і пяць палітр"
+    ],
+    "captions": [
+      "Праверце ўліковы запіс і час дзеяння кода перад капіраваннем.",
+      "Увядзіце некалькі літар, выберыце запіс стрэлкамі і націсніце Enter.",
+      "Праверце запісы і параметры кодаў перад імпартам.",
+      "Выберыце спалучэнне клавіш, тэму і спосаб разблакіроўкі.",
+      "Знайдзіце працоўныя запісы ў розных сэрвісах па частцы адраса электроннай пошты."
+    ]
+  },
+  "de": {
+    "short": "Anmeldecodes direkt am PC kopieren. TockPaste ist eine kostenlose TOTP-App für Windows und funktioniert auch offline.",
+    "description": "Drücken Sie Strg+Alt+Y, geben Sie einige Buchstaben des Dienstes oder Kontos ein und drücken Sie die Eingabetaste. TockPaste kopiert den Code in die Zwischenablage. Fügen Sie ihn mit Strg+V ein. Sind weniger als drei Sekunden übrig, wartet die App auf den nächsten Code.\n\nFügen Sie Konten über ein QR-Code-Bild, einen Einrichtungslink oder einen geheimen Schlüssel hinzu. Auch TOTP-Konten aus Google Authenticator lassen sich importieren und vor dem Speichern prüfen.\n\nIhre Konten liegen in einer verschlüsselten Datei auf Ihrem PC. Eine Registrierung ist nicht erforderlich. Es gibt keine Cloud-Synchronisierung. Zum Entsperren nutzen Sie Ihr Masterpasswort oder auf kompatiblen Geräten Windows Hello. Bewahren Sie für einen Gerätewechsel eine Sicherungskopie und Ihr Masterpasswort auf.",
+    "features": [
+      "TOTP-Codes mit Countdown auch ohne Internet",
+      "Schnellsuche mit frei wählbarem Tastenkürzel",
+      "Vorschau der Konten beim QR-Import",
+      "Optional Windows Hello und Entsperren für jeden Code",
+      "Verschlüsselte Sicherungen und fünf Farbpaletten"
+    ],
+    "captions": [
+      "Prüfen Sie vor dem Kopieren das Konto und die verbleibende Zeit.",
+      "Geben Sie einige Buchstaben ein, wählen Sie das Konto mit den Pfeiltasten und drücken Sie die Eingabetaste.",
+      "Prüfen Sie die Konten und Code-Einstellungen vor dem Import.",
+      "Wählen Sie Tastenkürzel, Design und Entsperroptionen.",
+      "Finden Sie Ihre Arbeitskonten über einen Teil der E-Mail-Adresse."
+    ]
+  },
+  "es": {
+    "short": "Copia códigos de acceso sin buscar el teléfono. TockPaste es un autenticador TOTP gratuito para Windows que funciona sin conexión.",
+    "description": "Pulsa Ctrl+Alt+Y, escribe unas letras del servicio o de la cuenta y pulsa Intro. TockPaste copia el código al portapapeles. Pégalo con Ctrl+V. Si quedan menos de tres segundos, la aplicación espera al siguiente código.\n\nAñade cuentas con una imagen de un código QR, un enlace de configuración o una clave secreta. También puedes importar cuentas TOTP de Google Authenticator y revisarlas antes de guardarlas.\n\nLas cuentas se guardan en un archivo cifrado en tu equipo. No hace falta registrarse y no hay sincronización en la nube. Usa tu contraseña maestra o configura Windows Hello en un equipo compatible. Conserva una copia de seguridad y tu contraseña maestra para abrir el archivo en otro dispositivo.",
+    "features": [
+      "Códigos TOTP sin conexión con cuenta atrás",
+      "Búsqueda rápida con un atajo de teclado personalizable",
+      "Vista previa de las cuentas al importar un QR",
+      "Windows Hello y desbloqueo opcional para cada código",
+      "Copias de seguridad cifradas y cinco paletas de colores"
+    ],
+    "captions": [
+      "Comprueba la cuenta y el tiempo restante antes de copiar el código.",
+      "Escribe unas letras, selecciona una cuenta con las flechas y pulsa Intro para copiar.",
+      "Revisa las cuentas y los parámetros de los códigos antes de importar.",
+      "Elige el atajo de teclado, el tema y las opciones de desbloqueo.",
+      "Busca cuentas de trabajo de varios servicios con parte de la dirección de correo."
+    ]
+  },
+  "fr": {
+    "short": "Copiez vos codes de connexion sans sortir votre téléphone. TockPaste est un authentificateur TOTP gratuit pour Windows qui fonctionne hors ligne.",
+    "description": "Appuyez sur Ctrl+Alt+Y, saisissez quelques lettres du service ou du compte, puis appuyez sur Entrée. TockPaste copie le code dans le presse-papiers. Collez-le avec Ctrl+V. S’il reste moins de trois secondes, l’application attend le code suivant.\n\nAjoutez un compte à partir d’une image de code QR, d’un lien de configuration ou d’une clé secrète. Vous pouvez aussi importer vos comptes TOTP depuis Google Authenticator et vérifier la liste avant de l’enregistrer.\n\nVos comptes sont conservés dans un fichier chiffré sur votre ordinateur, sans inscription ni synchronisation dans le cloud. Utilisez votre mot de passe principal ou configurez Windows Hello sur un appareil compatible. Gardez une sauvegarde et votre mot de passe principal pour changer d’appareil.",
+    "features": [
+      "Codes TOTP hors ligne avec compte à rebours",
+      "Recherche rapide avec raccourci clavier personnalisable",
+      "Aperçu des comptes avant l’importation d’un code QR",
+      "Windows Hello et déverrouillage facultatif pour chaque code",
+      "Sauvegardes chiffrées et cinq palettes de couleurs"
+    ],
+    "captions": [
+      "Vérifiez le compte et le temps restant avant de copier un code.",
+      "Tapez quelques lettres, choisissez un compte avec les flèches et appuyez sur Entrée pour copier le code.",
+      "Vérifiez les comptes et les paramètres des codes avant de confirmer l’importation.",
+      "Choisissez le raccourci, le thème et le mode de déverrouillage.",
+      "Retrouvez vos comptes professionnels en saisissant une partie de votre adresse e-mail."
+    ]
+  },
+  "it": {
+    "short": "Copia i codici di accesso senza prendere il telefono. TockPaste è un’app gratuita per generare codici TOTP su Windows anche offline.",
+    "description": "Premi Ctrl+Alt+Y, digita alcune lettere del servizio o dell’account e premi Invio. TockPaste copia il codice negli appunti. Incollalo con Ctrl+V. Se mancano meno di tre secondi alla scadenza, l’app aspetta il codice successivo.\n\nAggiungi account da un’immagine con un codice QR, un link di configurazione o una chiave segreta. Puoi anche importare gli account TOTP da Google Authenticator e controllarli prima di salvarli.\n\nGli account sono in un file cifrato sul PC. Non serve registrarsi e non c’è sincronizzazione cloud. Usa la password principale o configura Windows Hello su un PC compatibile. Conserva una copia di backup e la password principale per aprire il file su un altro dispositivo.",
+    "features": [
+      "Codici TOTP offline con conto alla rovescia",
+      "Ricerca rapida con scorciatoia personalizzabile",
+      "Anteprima degli account prima dell’importazione da QR",
+      "Windows Hello e sblocco facoltativo per ogni codice",
+      "Backup cifrati e cinque tavolozze di colori"
+    ],
+    "captions": [
+      "Controlla l’account e il tempo rimasto prima di copiare il codice.",
+      "Digita alcune lettere, scegli un account con le frecce e premi Invio per copiare il codice.",
+      "Verifica account e parametri dei codici prima di confermare l’importazione.",
+      "Scegli scorciatoia, tema e modalità di sblocco.",
+      "Trova gli account di lavoro su più servizi usando parte dell’indirizzo email."
+    ]
+  },
+  "ja": {
+    "short": "スマートフォンを取り出さずに、パソコンでログイン用コードをコピー。TockPaste はオフラインで使える Windows 用の無料 TOTP 認証アプリです。",
+    "description": "Ctrl+Alt+Y を押し、サービス名やアカウント名の一部を入力して Enter を押すと、コードがクリップボードにコピーされます。入力欄に Ctrl+V で貼り付けてください。有効期限まで 3 秒を切っている場合は、次のコードを待ってコピーします。\n\nQR コードの画像、設定用リンク、シークレットキーからアカウントを追加できます。Google Authenticator から TOTP アカウントをインポートし、保存前に一覧を確認することもできます。\n\nアカウントはパソコン上の暗号化ファイルに保存されます。ユーザー登録は不要で、クラウド同期は行いません。マスターパスワードのほか、対応機器では Windows Hello でロックを解除できます。別の機器でも開けるように、バックアップとマスターパスワードを保管してください。",
+    "features": [
+      "残り時間がわかるオフライン TOTP コード",
+      "ショートカットキーを変更できるクイック検索",
+      "QR コードのインポート前にアカウントを確認",
+      "Windows Hello 対応とコードごとのロック解除設定",
+      "暗号化バックアップと 5 種類のカラーパレット"
+    ],
+    "captions": [
+      "コピーする前に対象のアカウントとコードの残り時間を確認できます。",
+      "数文字入力して矢印キーで選び、Enter でコードをコピーします。",
+      "インポートするアカウントとコードの設定を確認できます。",
+      "ショートカット、テーマ、ロック解除方法を選べます。",
+      "メールアドレスの一部で複数のサービスの仕事用アカウントを検索できます。"
+    ]
+  },
+  "kk": {
+    "short": "Телефонды алмай-ақ кіру кодын көшіріңіз. TockPaste — Windows жүйесінде интернетсіз де TOTP кодтарын жасайтын тегін қолданба.",
+    "description": "Ctrl+Alt+Y пернелерін басып, қызмет не тіркелгі атауының бірнеше әрпін енгізіңіз де, Enter пернесін басыңыз. TockPaste кодты алмасу буферіне көшіреді. Оны Ctrl+V арқылы қойыңыз. Кодтың мерзімі аяқталғанға дейін үш секундтан аз уақыт қалса, қолданба келесі кодты күтеді.\n\nТіркелгілерді QR коды бар сурет, баптау сілтемесі немесе құпия кілт арқылы қосыңыз. Google Authenticator қолданбасынан TOTP тіркелгілерін импорттап, сақтамас бұрын тізімді тексере аласыз.\n\nТіркелгілер компьютердегі шифрланған файлда сақталады. Тіркелу қажет емес, деректер бұлтпен синхрондалмайды. Қойманы негізгі құпиясөзбен немесе үйлесімді құрылғыда Windows Hello арқылы ашыңыз. Басқа құрылғыға көшу үшін сақтық көшірме мен негізгі құпиясөзді сақтаңыз.",
+    "features": [
+      "Қалған уақытты көрсететін офлайн TOTP кодтары",
+      "Пернелер тіркесімі арқылы жылдам іздеу",
+      "QR кодынан импорттау алдында тіркелгілерді тексеру",
+      "Windows Hello және әр код үшін құлыпты бөлек ашу мүмкіндігі",
+      "Шифрланған сақтық көшірмелер және бес түс палитрасы"
+    ],
+    "captions": [
+      "Кодты көшірмес бұрын тіркелгіні және қалған уақытты тексеріңіз.",
+      "Бірнеше әріп енгізіп, көрсеткілермен тіркелгіні таңдаңыз да, көшіру үшін Enter пернесін басыңыз.",
+      "Импортты растамас бұрын тіркелгілер мен код параметрлерін тексеріңіз.",
+      "Пернелер тіркесімін, тақырыпты және құлыпты ашу тәсілін таңдаңыз.",
+      "Электрондық пошта мекенжайының бір бөлігі арқылы әртүрлі қызметтегі жұмыс тіркелгілерін табыңыз."
+    ]
+  },
+  "ko": {
+    "short": "휴대폰을 꺼내지 않고 PC에서 로그인 코드를 복사하세요. TockPaste는 오프라인에서도 사용할 수 있는 무료 Windows용 TOTP 인증 앱입니다.",
+    "description": "Ctrl+Alt+Y를 누르고 서비스 또는 계정 이름의 일부를 입력한 다음 Enter를 누르면 코드가 클립보드에 복사됩니다. Ctrl+V로 직접 붙여넣으세요. 남은 시간이 3초 미만이면 다음 코드가 나올 때까지 기다렸다가 복사합니다.\n\nQR 코드 이미지, 설정 링크 또는 비밀 키로 계정을 추가하세요. Google Authenticator에서 TOTP 계정을 가져와 저장하기 전에 목록을 확인할 수도 있습니다.\n\n계정은 PC의 암호화된 파일에 저장됩니다. 회원 가입이 필요 없으며 클라우드와 동기화하지 않습니다. 마스터 암호를 사용하거나 지원되는 PC에서 Windows Hello를 설정하세요. 다른 기기에서도 파일을 열 수 있도록 백업과 마스터 암호를 보관하세요.",
+    "features": [
+      "남은 시간을 표시하는 오프라인 TOTP 코드",
+      "단축키를 지정할 수 있는 빠른 검색",
+      "QR 코드로 가져올 계정 미리 보기",
+      "Windows Hello 지원 및 코드마다 잠금 해제 옵션",
+      "암호화된 백업과 다섯 가지 색상 팔레트"
+    ],
+    "captions": [
+      "복사하기 전에 계정과 코드의 남은 시간을 확인하세요.",
+      "몇 글자만 입력하고 방향키로 계정을 선택한 다음 Enter를 눌러 코드를 복사하세요.",
+      "가져오기를 확정하기 전에 계정과 코드 설정을 확인하세요.",
+      "단축키, 테마, 잠금 해제 방식을 선택하세요.",
+      "이메일 주소의 일부로 여러 서비스의 업무용 계정을 찾으세요."
+    ]
+  },
+  "pl": {
+    "short": "Kopiuj kody logowania bez sięgania po telefon. TockPaste to bezpłatna aplikacja TOTP dla systemu Windows, która działa również offline.",
+    "description": "Naciśnij Ctrl+Alt+Y, wpisz kilka liter nazwy usługi lub konta i naciśnij Enter. TockPaste skopiuje kod do schowka. Wklej go za pomocą Ctrl+V. Jeśli do wygaśnięcia kodu zostały mniej niż trzy sekundy, aplikacja poczeka na następny.\n\nDodaj konto z obrazu kodu QR, linku konfiguracyjnego lub klucza tajnego. Możesz też zaimportować konta TOTP z Google Authenticator i sprawdzić listę przed zapisaniem.\n\nKonta są przechowywane w zaszyfrowanym pliku na komputerze. Aplikacja nie wymaga rejestracji i nie synchronizuje danych z chmurą. Użyj hasła głównego lub skonfiguruj Windows Hello na zgodnym urządzeniu. Zachowaj kopię zapasową i hasło główne, aby otworzyć plik na innym urządzeniu.",
+    "features": [
+      "Kody TOTP offline z odliczaniem czasu",
+      "Szybkie wyszukiwanie za pomocą własnego skrótu",
+      "Podgląd kont przed importem z kodu QR",
+      "Windows Hello i opcjonalne odblokowanie dla każdego kodu",
+      "Zaszyfrowane kopie zapasowe i pięć palet kolorów"
+    ],
+    "captions": [
+      "Przed skopiowaniem kodu sprawdź konto i pozostały czas.",
+      "Wpisz kilka liter, wybierz konto strzałkami i naciśnij Enter, aby skopiować kod.",
+      "Sprawdź konta i parametry kodów przed zatwierdzeniem importu.",
+      "Wybierz skrót, motyw i sposób odblokowywania.",
+      "Znajdź konta służbowe w różnych usługach po fragmencie adresu e-mail."
+    ]
+  },
+  "pt-br": {
+    "short": "Copie códigos de acesso sem pegar o celular. O TockPaste é um autenticador TOTP gratuito para Windows que funciona offline.",
+    "description": "Pressione Ctrl+Alt+Y, digite algumas letras do serviço ou da conta e pressione Enter. O TockPaste copia o código para a área de transferência. Cole com Ctrl+V. Se faltarem menos de três segundos para o código expirar, o aplicativo aguarda o próximo.\n\nAdicione contas usando uma imagem de QR Code, um link de configuração ou uma chave secreta. Você também pode importar contas TOTP do Google Authenticator e conferir a lista antes de salvar.\n\nAs contas ficam em um arquivo criptografado no computador. Não é preciso se cadastrar e não há sincronização com a nuvem. Use a senha mestra ou configure o Windows Hello em um computador compatível. Guarde um backup e a senha mestra para abrir o arquivo em outro dispositivo.",
+    "features": [
+      "Códigos TOTP offline com contagem regressiva",
+      "Busca rápida com atalho de teclado personalizável",
+      "Prévia das contas na importação por QR Code",
+      "Windows Hello e opção de desbloquear a cada código",
+      "Backups criptografados e cinco paletas de cores"
+    ],
+    "captions": [
+      "Confira a conta e o tempo restante antes de copiar o código.",
+      "Digite algumas letras, escolha uma conta com as setas e pressione Enter para copiar.",
+      "Confira as contas e os parâmetros dos códigos antes de confirmar a importação.",
+      "Escolha o atalho, o tema e a forma de desbloqueio.",
+      "Encontre contas de trabalho em vários serviços usando parte do endereço de e-mail."
+    ]
+  },
+  "tr": {
+    "short": "Telefonunuza uzanmadan giriş kodlarını kopyalayın. TockPaste, Windows için çevrimdışı çalışan ücretsiz bir TOTP doğrulama uygulamasıdır.",
+    "description": "Ctrl+Alt+Y tuşlarına basın, hizmet veya hesap adının birkaç harfini yazıp Enter’a basın. TockPaste kodu panoya kopyalar. Ctrl+V ile istediğiniz alana yapıştırın. Kodun süresinin dolmasına üç saniyeden az kaldıysa uygulama bir sonraki kodu bekler.\n\nQR kodu görseli, kurulum bağlantısı veya gizli anahtarla hesap ekleyin. Google Authenticator’daki TOTP hesaplarını da içe aktarabilir ve kaydetmeden önce listeyi gözden geçirebilirsiniz.\n\nHesaplarınız bilgisayarınızdaki şifreli bir dosyada saklanır. Kayıt olmanız gerekmez ve veriler bulutla eşitlenmez. Ana parolanızı kullanın veya uyumlu bir cihazda Windows Hello’yu ayarlayın. Dosyayı başka bir cihazda açabilmek için yedeğinizi ve ana parolanızı saklayın.",
+    "features": [
+      "Geri sayımlı çevrimdışı TOTP kodları",
+      "Özelleştirilebilir klavye kısayoluyla hızlı arama",
+      "QR koduyla içe aktarılacak hesapların önizlemesi",
+      "Windows Hello ve her kod için ayrı kilit açma seçeneği",
+      "Şifreli yedekler ve beş renk paleti"
+    ],
+    "captions": [
+      "Kodu kopyalamadan önce hesabı ve kalan süreyi kontrol edin.",
+      "Birkaç harf yazın, yön tuşlarıyla hesabı seçip kopyalamak için Enter’a basın.",
+      "İçe aktarmayı onaylamadan önce hesapları ve kod ayarlarını inceleyin.",
+      "Kısayolunuzu, temanızı ve kilit açma yönteminizi seçin.",
+      "E-posta adresinin bir kısmını yazarak farklı hizmetlerdeki iş hesaplarınızı bulun."
+    ]
+  },
+  "uk": {
+    "short": "Копіюйте коди для входу, не відволікаючись на телефон. TockPaste — безплатна програма для створення кодів TOTP у Windows, що працює без інтернету.",
+    "description": "Натисніть Ctrl+Alt+Y, введіть кілька літер із назви сервісу чи облікового запису й натисніть Enter. TockPaste скопіює код у буфер обміну. Вставте його за допомогою Ctrl+V. Якщо до зміни коду залишилося менше ніж три секунди, програма дочекається нового.\n\nДодавайте облікові записи із зображення з QR-кодом, посилання для налаштування або секретного ключа. Також можна імпортувати записи TOTP з Google Authenticator і перевірити список перед збереженням.\n\nОблікові записи зберігаються в зашифрованому файлі на вашому комп’ютері. Реєстрація не потрібна, синхронізації з хмарою немає. Використовуйте головний пароль або налаштуйте Windows Hello на сумісному пристрої. Збережіть резервну копію та головний пароль, щоб відкрити сховище на іншому пристрої.",
+    "features": [
+      "Коди TOTP зі зворотним відліком без підключення до інтернету",
+      "Швидкий пошук за власним сполученням клавіш",
+      "Перегляд записів перед імпортом із QR-коду",
+      "Windows Hello та розблокування для кожного коду за бажанням",
+      "Зашифровані резервні копії та п’ять палітр кольорів"
+    ],
+    "captions": [
+      "Перевірте обліковий запис і час дії коду перед копіюванням.",
+      "Введіть кілька літер, виберіть запис стрілками й натисніть Enter, щоб скопіювати код.",
+      "Перевірте облікові записи та параметри кодів перед імпортом.",
+      "Виберіть сполучення клавіш, тему й спосіб розблокування.",
+      "Знайдіть робочі облікові записи в різних сервісах за частиною адреси електронної пошти."
+    ]
+  },
+  "zh-cn": {
+    "short": "无需拿起手机，即可在电脑上复制登录验证码。TockPaste 是一款适用于 Windows 的免费 TOTP 身份验证器，离线也能使用。",
+    "description": "按 Ctrl+Alt+Y，输入服务或账号名称中的几个字符，然后按 Enter。TockPaste 会将验证码复制到剪贴板。请用 Ctrl+V 自行粘贴到登录框。如果验证码的有效期不足三秒，应用会等到下一个验证码生成后再复制。\n\n可以通过二维码图片、设置链接或密钥添加账号。也可以从 Google Authenticator 导入 TOTP 账号，在保存前核对列表。\n\n账号保存在电脑上的加密文件中，无需注册，也不会同步到云端。可以用主密码解锁，或在兼容的设备上设置 Windows Hello。请妥善保管备份和主密码，以便在其他设备上打开文件。",
+    "features": [
+      "离线生成 TOTP 验证码并显示倒计时",
+      "自定义全局快捷键，快速查找账号",
+      "从二维码导入前预览账号",
+      "支持 Windows Hello，可选择每次获取验证码时解锁",
+      "加密备份和五种配色方案"
+    ],
+    "captions": [
+      "复制前核对账号和验证码的剩余有效时间。",
+      "输入几个字符，用方向键选择账号，按 Enter 复制验证码。",
+      "确认导入前核对账号和验证码参数。",
+      "选择快捷键、主题和解锁方式。",
+      "输入部分邮箱地址，查找不同服务中的工作账号。"
+    ]
+  }
+}

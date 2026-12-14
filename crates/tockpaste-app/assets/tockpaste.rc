@@ -3,3 +3,28 @@
 3 ICON "assets/tockpaste-layers.ico"
 4 ICON "assets/tockpaste-spark.ico"
 5 ICON "assets/tockpaste-graphite.ico"
+
+1 VERSIONINFO
+FILEVERSION TP_MAJOR,TP_MINOR,TP_PATCH,0
+PRODUCTVERSION TP_MAJOR,TP_MINOR,TP_PATCH,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Bobsans"
+            VALUE "FileDescription", "TockPaste"
+            VALUE "FileVersion", TP_VERSION
+            VALUE "InternalName", "tockpaste"
+            VALUE "OriginalFilename", "tockpaste.exe"
+            VALUE "ProductName", "TockPaste"
+            VALUE "ProductVersion", TP_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

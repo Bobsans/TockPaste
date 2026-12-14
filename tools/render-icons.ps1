@@ -1,6 +1,7 @@
 param(
     [string]$Inkscape = 'C:\Program Files\Inkscape\bin\inkscape.com',
-    [string]$Scheme
+    [string]$Scheme,
+    [switch]$StoreOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,6 +10,25 @@ $assets = Join-Path $root 'crates/tockpaste-app/assets'
 $work = Join-Path $root 'target/icon-render'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $source = Get-Content -LiteralPath (Join-Path $assets 'tockpaste.svg') -Raw
+if (!$Scheme -or $Scheme -eq 'tockpaste') {
+    $store = Join-Path $root 'packaging/windows/Assets'
+    New-Item -ItemType Directory -Force -Path $store | Out-Null
+    Push-Location -LiteralPath $store
+    try {
+        $logos = @{ StoreLogo = 50; Square44x44Logo = 44; Square150x150Logo = 150 }
+        $actions = foreach ($logo in $logos.Keys) {
+            foreach ($scale in 100, 200, 400) {
+                $size = $logos[$logo] * $scale / 100
+                "export-filename:$logo.scale-$scale.png;export-width:$size;export-height:$size;export-do"
+            }
+        }
+        & $Inkscape (Join-Path $assets 'tockpaste.svg') "--actions=$($actions -join ';')"
+        if ($LASTEXITCODE -ne 0) { throw 'Inkscape failed for Microsoft Store icons' }
+    } finally {
+        Pop-Location
+    }
+}
+if ($StoreOnly) { return }
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 
 # Substitute only gradient stops. Geometry and alpha come from the original SVG.

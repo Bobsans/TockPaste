@@ -39,7 +39,7 @@ Logs, settings outside the vault, notifications, and diagnostics exclude passwor
 
 TockPaste copies the code to the clipboard for you to paste manually. On Windows, it requests exclusion from clipboard history and cloud sync. A timer clears the clipboard only if it still contains the copied code. If TockPaste cannot track clipboard changes, it tells you the code will remain until something replaces it. A clipboard manager may save a code before TockPaste clears it.
 
-Windows integration uses [clipboard history exclusion formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) and the [clipboard sequence number](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber).
+Windows integration uses [clipboard history exclusion formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) and the [clipboard sequence number](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber). TockPaste records the sequence after closing the clipboard. At cleanup it checks both the sequence and the owner window while the clipboard is open.
 
 ## TOTP and import
 

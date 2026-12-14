@@ -16,6 +16,9 @@ use crate::window::{self, NativeFrame};
 mod jobs;
 mod quick;
 mod records;
+#[cfg(all(test, windows, feature = "store-tools"))]
+#[path = "../../../tools/windows/store_screenshots.rs"]
+mod store_screenshots;
 
 use jobs::Job;
 pub use jobs::UnlockTarget;

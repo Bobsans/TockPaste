@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-13
+
+This is the first stable release of TockPaste for Windows, Linux, and macOS. Existing vaults open with your current master password. No conversion or reimport is needed.
+
+On Windows, the portable executable now shows its version in **Properties → Details**. The Windows ZIP remains available alongside the Linux and macOS archives.
+
+Fixed a Windows issue that could leave a copied code on the clipboard after it expired. TockPaste preserves any newer text you copy.
+
 ## [0.6.0] — 2026-12-13
 
 TockPaste can now start in the background when you sign in to Windows, Linux, or macOS. Turn on **Settings → Application → Start in the background at login**. The option is off by default.

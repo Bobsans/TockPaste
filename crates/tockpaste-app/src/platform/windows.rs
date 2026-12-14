@@ -17,8 +17,8 @@ use windows_sys::{
         },
         System::{
             DataExchange::{
-                CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
-                RegisterClipboardFormatW, SetClipboardData,
+                CloseClipboard, EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber,
+                OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
             },
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
@@ -55,6 +55,10 @@ const CLIPBOARD_TIMER: usize = 1;
 const EVENT_WINDOW_CLASS: PCWSTR = w!("TockPasteEvents");
 const OPEN_EXISTING: u32 = WM_APP + 2;
 static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(all(test, feature = "store-tools"))]
+#[path = "../../../../tools/windows/msix_tests.rs"]
+mod msix_tests;
 
 pub struct SingleInstance(OwnedHandle);
 
@@ -112,29 +116,34 @@ pub struct Platform {
 }
 
 impl Platform {
-    pub fn new(ctx: &super::UiContext, preferences: &Preferences, locale: Locale) -> Self {
-        let wake = Arc::new(Wake {
-            ctx: ctx.clone(),
-            main_window: AtomicIsize::new(0),
-            open_requested: AtomicBool::new(false),
-            clipboard_timer_elapsed: AtomicBool::new(false),
-            hotkey_pressed: AtomicU32::new(0),
-        });
-        let mut platform = Self {
+    pub(crate) fn detached(ctx: &super::UiContext) -> Self {
+        Self {
             hotkey: None,
             suspended_hotkey: None,
             hotkey_error: None,
             capture: None,
-            tray: TrayIcon::new(
-                wake.clone(),
-                locale,
-                preferences.show_tray_icon,
-                preferences.palette,
-            ),
-            event_window: EventWindow::new(wake.clone()),
+            tray: None,
+            event_window: None,
             copied: None,
-            wake,
-        };
+            wake: Arc::new(Wake {
+                ctx: ctx.clone(),
+                main_window: AtomicIsize::new(0),
+                open_requested: AtomicBool::new(false),
+                clipboard_timer_elapsed: AtomicBool::new(false),
+                hotkey_pressed: AtomicU32::new(0),
+            }),
+        }
+    }
+
+    pub fn new(ctx: &super::UiContext, preferences: &Preferences, locale: Locale) -> Self {
+        let mut platform = Self::detached(ctx);
+        platform.tray = TrayIcon::new(
+            platform.wake.clone(),
+            locale,
+            preferences.show_tray_icon,
+            preferences.palette,
+        );
+        platform.event_window = EventWindow::new(platform.wake.clone());
         if let Err(error) = platform.set_hotkey(&preferences.hotkey) {
             platform.hotkey_error = Some(error);
         }
@@ -316,7 +325,7 @@ impl Platform {
         let cloud = register_format("CanUploadToCloudClipboard")?;
         let mut history_flag = ClipboardBlock::new(&[0_u32])?;
         let mut cloud_flag = ClipboardBlock::new(&[0_u32])?;
-        let sequence = {
+        {
             let _clipboard = ClipboardGuard::open(owner.handle)?;
             // Write exclusion flags first, then the code. No code is published if either flag fails.
             if unsafe { EmptyClipboard() } == 0 {
@@ -325,8 +334,11 @@ impl Platform {
             history_flag.publish(history)?;
             cloud_flag.publish(cloud)?;
             data.publish(CF_UNICODETEXT)?;
-            unsafe { GetClipboardSequenceNumber() }
-        };
+        }
+        // Closing the clipboard can synthesize more formats and advance the
+        // sequence. Check ownership again at cleanup in case another app won
+        // the race between CloseClipboard and this read.
+        let sequence = unsafe { GetClipboardSequenceNumber() };
         let expiry = Duration::from_secs(valid_for.clamp(1, 15));
         self.copied = (sequence != 0).then_some((sequence, Instant::now() + expiry));
         if self.copied.is_some() {
@@ -356,7 +368,9 @@ impl Platform {
         };
         window.stop_clipboard_timer();
         // Check the sequence with the clipboard open so a newer copy cannot be erased.
-        if unsafe { GetClipboardSequenceNumber() } == sequence {
+        if unsafe {
+            GetClipboardOwner() == window.handle && GetClipboardSequenceNumber() == sequence
+        } {
             unsafe { EmptyClipboard() };
         }
     }

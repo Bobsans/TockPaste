@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TockPaste · Microsoft Store preview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f2e9;color:#34211a;font:16px/1.6 system-ui,sans-serif}
+main{width:min(1160px,93%);margin:auto;padding:2rem 0 4rem}
+header,nav,.tools{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(1.7rem,4vw,2.4rem);line-height:1.2;letter-spacing:-.04em}
+h2{font-size:1.2rem;letter-spacing:-.02em}
+small,label{color:#7b5541}label{margin-left:auto}
+select,button,a{color:#8f390b;font:inherit}
+select,button{padding:.44rem .9rem;background:#fffdf9;border:1px solid #d5bcaa;border-radius:10px;cursor:pointer}
+select{margin-left:8px}button:hover,button[aria-pressed=true]{color:white;background:#9d410e;border-color:#9d410e}
+.intro{font-size:1.18rem;max-width:65ch;margin:1.5rem 0}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:2rem;align-items:start}
+section{padding:1.4rem;border:1px solid #e6d9cd;border-radius:18px;background:#fffdf9}
+#description{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:1em 0}
+ul{padding-left:1.25em;margin-bottom:0}li{margin:.5em 0}
+figure{margin:0}figure img{display:block;width:100%;border-radius:14px;box-shadow:0 6px 26px #6c3b1a20}
+figcaption{margin:.9em 0;min-height:3.3em}
+nav{margin-top:1.2rem;gap:8px}nav button{flex:1;padding:.42rem}
+a:hover{text-decoration:underline}.tools a{font-size:.92em}
+@media(max-width:850px){.grid{grid-template-columns:1fr}label{margin-left:0}section{padding:1rem}}
+</style>
+<main>
+<header>
+<img width="66" height="66" src="StoreLogo300x300.png" alt="">
+<div><h1>TockPaste</h1><small>Microsoft Store · Windows 11 x64 · 1.0.0</small></div>
+<label>Listing language<select id="locale"></select></label>
+</header>
+<p id="intro" class="intro"></p>
+<div class="grid">
+<div>
+<figure><a id="open"><img id="shot" width="1920" height="1280" style="height:auto" alt=""></a>
+<nav aria-label="Screenshot"></nav><figcaption id="caption"></figcaption></figure>
+<div class="tools">
+<a id="text">Listing text</a>
+<a href="https://bobsans.github.io/TockPaste/privacy/">Privacy policy</a>
+<a href="https://github.com/Bobsans/TockPaste/issues">Support</a>
+</div>
+</div>
+<section><h2>Description</h2><p id="description"></p><h2>Features</h2><ul id="features"></ul></section>
+</div>
+</main>
+<script>
+const data = __STORE_DATA__;
+const byId = id => document.getElementById(id);
+const locale = byId("locale");
+let index = 0;
+for(const [code, listing] of Object.entries(data.locales)){
+  locale.add(new Option(listing.name + ' · ' + code, code));
+}
+const buttons = data.scenes.map((_, n) => {
+  const b = document.createElement('button');
+  b.textContent = n + 1;
+  b.onclick = () => { index=n; render(); };
+  document.querySelector('nav').append(b);
+  return b;
+});
+function render(){
+  const code = locale.value;
+  const item = data.locales[code];
+  const base = 'listings/' + code + '/';
+  byId('intro').textContent = item.short;
+  byId('description').textContent = item.description;
+  byId('features').replaceChildren(...item.features.map(f => {
+    const li = document.createElement('li');
+    li.textContent = f;
+    return li;
+  }));
+  for (const id of ['intro','description','features','caption','shot']) byId(id).lang=code;
+  byId('caption').textContent = byId('shot').alt = item.captions[index];
+  byId('shot').src = byId('open').href = base + data.scenes[index] + '.png';
+  byId('text').href = base + 'listing.txt';
+  buttons.forEach((b,n) => b.setAttribute('aria-pressed',String(n===index)));
+}
+locale.onchange = render;
+if (Object.hasOwn(data.locales,location.hash.slice(1))) locale.value=location.hash.slice(1);
+render();
+</script>
+</html>

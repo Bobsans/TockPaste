@@ -19,22 +19,62 @@ cargo check --locked --workspace
 cargo run --locked -p tockpaste-app --bin tockpaste
 ```
 
-For an optimized build, run `cargo build --locked --release -p tockpaste-app --bin tockpaste`. The executable is in `target/release/` unless you specify a target triple or change Cargo’s target directory.
+For a distributable build, run `cargo build-release` from the workspace with a target triple from the CI matrix. The [Cargo alias](../.cargo/config.toml) runs a separate [Rust build tool](../tools/build-release.rs) on the host. It maps local workspace, build, home and Rust toolchain directories to neutral paths and checks the resulting executable for the original prefixes in UTF-8 and UTF-16LE. It stops before packaging if a prefix remains. A direct `cargo build --release` skips these steps.
+
+```sh
+cargo build-release --target aarch64-apple-darwin
+```
+
+The executable is in `target/<target-triple>/release/` unless you change Cargo’s target directory. The builder forwards `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` to Cargo along with the path mappings.
 
 On Windows, `pwsh -File .\tools\build-windows.ps1` runs the [Windows build script](../tools/build-windows.ps1) and copies the executable to `dist\tockpaste.exe`. Close a running copy before replacing it.
+
+### Package Windows x64 for Microsoft Store
+
+Use PowerShell 7.3 or later and the Windows SDK on Windows x64. The [packaging script](../tools/package-msix.ps1) builds the release executable and checks its Windows version information, the PNG dimensions, the resource index and the MSIX manifest.
+
+```powershell
+pwsh -File ./tools/package-msix.ps1
+```
+
+For version `1.0.0` the output is `dist/TockPaste_1.0.0.0_x64.msix`. The Store reserves the last component. Use a stable Cargo version with a nonzero major number and each component at most 65535. Keep the [manifest template](../packaging/windows/AppxManifest.xml) in sync with the TockPaste product identity in Partner Center (Store ID `9NBNCSXB85VF`). It targets Windows 11 x64 and declares the Visual C++ desktop runtime dependency. Regenerate the checked-in Store icons from the SVG with `pwsh -File ./tools/render-icons.ps1 -StoreOnly` after changing the default icon.
+
+The MSIX is unsigned for submission to Partner Center. For local installation, sign a separate test copy using a trusted development certificate matching the manifest publisher. Test on a clean machine with the declared framework installed. Check startup at login, Windows Hello, camera access, the tray, shortcuts, clipboard handling and vault retention across upgrades and uninstall before submission.
+
+Windows CI checks MSIX packaging for stable versions on pull requests, pushes to main and tag builds. Only a new stable tag matching the package version (for example `v1.0.0`) uploads the **microsoft-store-x64** Actions artifact. Anyone with repository read access can download that artifact. Submission to Partner Center is manual. Only the portable Windows ZIP goes into GitHub Releases alongside the Linux and macOS archives.
+
+The [Store listing generator](../packaging/windows/store/README.md) bundles the public descriptions, screenshots, tile and preview. Keep reviewer notes, test links, certificates and original Partner Center exports in the ignored `store-private/` directory. Back up that directory separately. Neither the build nor the listing generator requires access to it.
+
+The package uses a disabled-by-default `windows.startupTask` extension with `--background`. The portable executable keeps the per-user Run key. Check that the packaged toggle follows the Windows task state and that a second launch restores the background instance. Check the taskbar in both themes. The packager reads the default ICO's PNG frames to produce target-size icons without tile backgrounds.
+
+### Test a signed copy in Windows Sandbox
+
+Use a disposable Sandbox with clipboard sharing turned off. Trust the test certificate only in the guest's **Local Machine → Trusted People** store. Install the x64 Visual C++ desktop framework and the signed test package. Close TockPaste before running the native tests so its shortcut is available.
+
+Build the test executable with `cargo test --locked --target x86_64-pc-windows-msvc -p tockpaste-app --bin tockpaste --features store-tools --no-run`. Copy the reported executable to `C:\QA\checks.exe` inside the guest, along with the x64 Visual C++ runtime DLL if needed by the standalone test runner. Run the following in the guest:
+
+```powershell
+$pkg = Get-AppxPackage Bobsans.TockPaste
+Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId TockPaste -PreventBreakaway `
+    -Command 'C:\QA\checks.exe' -Args '--ignored --nocapture --test-threads=1 msix_tests'
+```
+
+The [native checks](../tools/windows/msix_tests.rs) require the Sandbox user and the installed package identity. They use the guest clipboard, toggle the startup task and tray, rebind the shortcut, and create two synthetic vault files in Documents. Record both hashes before installing a higher test revision. Compare them after updating, uninstalling and reinstalling, and rerun the tests at each installed version. Verify Windows Hello and physical camera input separately on a device with those features.
 
 ### Package Linux x64
 
 On Ubuntu x64 install `patchelf` and `libxkbcommon-x11-0`, then build the release executable and run the [Linux packaging script](../tools/package-linux.sh).
 
 ```sh
-cargo build --locked --release -p tockpaste-app --bin tockpaste
-bash tools/package-linux.sh target/release/tockpaste target/tockpaste-linux-x64.tar.gz
+cargo build-release --target x86_64-unknown-linux-gnu
+bash tools/package-linux.sh target/x86_64-unknown-linux-gnu/release/tockpaste target/tockpaste-linux-x64.tar.gz
 ```
 
 The script stages a copy of the binary and the X11 keyboard libraries with their copyright notices. Keep `libxkbcommon` and `libxkbcommon-x11` from the same package build. Mixing versions can crash the X11 keyboard initialization. Test the extracted archive on a desktop without the X11 keyboard package and keep `tockpaste-libs` alongside the executable.
 
 ## Code map
+
+The application and vault live in `crates/`. The release builder lives in `tools/`. The [screenshot renderer](../tools/windows/store_screenshots.rs) and [MSIX checks](../tools/windows/msix_tests.rs) are opt-in Windows test modules in `tools/windows/`. They use private application internals only when compiling tests with `--features store-tools`. They are excluded from regular tests and shipping binaries.
 
 - [tockpaste-core](../crates/tockpaste-core/src) contains the platform-independent logic. Start in `record.rs` for record validation, search, TOTP, and URI import, `migration.rs` for Google Authenticator exports, or `storage.rs` for encryption, file locking, backups, and password changes.
 - [tockpaste-app](../crates/tockpaste-app/src) owns the desktop interface. `main.rs` configures eframe, `app.rs` coordinates application state and window events, and `views.rs` and `views/` render the UI. Window behavior lives in `window.rs` and `window/`.
@@ -69,6 +109,8 @@ cargo test --locked -p tockpaste-app embedded_catalog_matches_runtime_dependenci
 The [license generator](../tools/collect-licenses.py) reads Cargo metadata for all three targets and writes the [embedded catalog](../crates/tockpaste-app/src/views/licenses/catalog.rs). Regenerate it when runtime dependencies change. Review new license terms and bundled notices if the generator reports an unknown license. Make any necessary changes in the generator and rerun it. Commit the generated catalog with the dependency change.
 
 ## Assets and translations
+
+Building, testing and packaging the app requires no Python installation. The optional Python maintenance scripts regenerate the checked-in license catalog and font subsets or prepare the public Store listing from existing screenshots.
 
 - **Text.** Use the [English catalog](../crates/tockpaste-app/locales/en.json) as the reference. Keep keys and named placeholders consistent across [built-in locales](../crates/tockpaste-app/locales). Check long labels, language switching, and fallback to English. See [custom translations](../README.md#languages) for external catalogs.
 - **Fonts.** When the Chinese, Japanese, or Korean text needs new glyphs, follow the source font instructions in [subset-fonts.py](../tools/subset-fonts.py). Place the three Noto Sans source fonts under `target/`, install Python’s `fonttools` package, and run `python tools/subset-fonts.py`. Check font coverage with `cargo test --locked -p tockpaste-app bundled_fonts_cover_every_builtin_translation`.
@@ -162,7 +204,7 @@ git push origin vX.Y.Z
 
 ### Verify publication
 
-[GitHub Actions](../.github/workflows/ci.yml) tests and builds all three targets for pull requests, pushes to `main`, and `v*` tags. Only a newly created version tag triggers packaging and publication. Check the run for the tag as well as the one for `main`.
+[GitHub Actions](../.github/workflows/ci.yml) tests and builds all three targets for pull requests, pushes to `main`, and `v*` tags. Only a newly created version tag triggers public release archives and GitHub publication. Check the run for the tag as well as the one for `main`.
 
 - Wait for all platform jobs and **Publish GitHub release** to succeed. If a job fails, inspect the failing step and its logs before retrying.
 - Open the [release](https://github.com/Bobsans/TockPaste/releases). Verify its title, tag, release status, and description against the corresponding changelog section.

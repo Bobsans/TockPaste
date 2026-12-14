@@ -10,9 +10,15 @@ fn main() {
         println!("cargo::rerun-if-changed=assets/tockpaste-layers.ico");
         println!("cargo::rerun-if-changed=assets/tockpaste-spark.ico");
         println!("cargo::rerun-if-changed=assets/tockpaste-graphite.ico");
-        embed_resource::compile_for("assets/tockpaste.rc", ["tockpaste"], embed_resource::NONE)
+        let version = [
+            format!("TP_MAJOR={}", env!("CARGO_PKG_VERSION_MAJOR")),
+            format!("TP_MINOR={}", env!("CARGO_PKG_VERSION_MINOR")),
+            format!("TP_PATCH={}", env!("CARGO_PKG_VERSION_PATCH")),
+            format!("TP_VERSION=\"{}\"", env!("CARGO_PKG_VERSION")),
+        ];
+        embed_resource::compile_for("assets/tockpaste.rc", ["tockpaste"], version)
             .manifest_required()
-            .expect("failed to embed the TockPaste Windows icon");
+            .expect("failed to embed the TockPaste Windows resources");
     } else if target_os.as_deref() == Ok("macos") {
         let manifest_dir =
             env::var("CARGO_MANIFEST_DIR").expect("Cargo sets the manifest directory");

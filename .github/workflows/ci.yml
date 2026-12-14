@@ -44,7 +44,32 @@ jobs:
         run: cargo test --locked --workspace --target ${{ matrix.target }}
 
       - name: Build release executable
-        run: cargo build --locked --release -p tockpaste-app --bin tockpaste --target ${{ matrix.target }}
+        run: cargo build-release --target ${{ matrix.target }}
+
+      - name: Build and validate Microsoft Store package
+        if: runner.os == 'Windows'
+        id: store
+        shell: pwsh
+        run: |
+          ./tools/package-msix.ps1 -SkipPrerelease
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cmatch '^v(\d+\.\d+\.\d+)$') {
+            $package = "dist/TockPaste_$($Matches[1]).0_x64.msix"
+            if (-not (Test-Path -LiteralPath $package -PathType Leaf)) {
+              throw "No Store package matching the release tag"
+            }
+            "package=$package" >> $env:GITHUB_OUTPUT
+          }
+
+      # Store signs the package. Keep it separate from the public release archives.
+      - name: Upload unsigned MSIX for Partner Center
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && steps.store.outputs.package != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: microsoft-store-x64
+          path: ${{ steps.store.outputs.package }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
       - name: Package release executable
         if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created

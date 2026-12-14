@@ -4,6 +4,11 @@ use std::io;
 mod registration {
     use super::*;
     use std::{ffi::OsString, path::Path};
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+    use windows_sys::Win32::{
+        Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER},
+        Storage::Packaging::Appx::GetCurrentPackageFullName,
+    };
     use winreg::{
         RegKey,
         enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE},
@@ -11,6 +16,29 @@ mod registration {
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const NAME: &str = "TockPaste";
+    const TASK_ID: &str = "TockPasteStartup";
+
+    // The MSIX installation directory changes on every update. Windows tracks
+    // the manifest task by ID, while portable copies still use the Run key.
+    fn packaged_task() -> io::Result<Option<StartupTask>> {
+        let mut length = 0;
+        // SAFETY: A null buffer and zero capacity query only the required length.
+        match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
+            APPMODEL_ERROR_NO_PACKAGE => Ok(None),
+            ERROR_INSUFFICIENT_BUFFER => StartupTask::GetAsync(&TASK_ID.into())
+                .and_then(|op| op.join())
+                .map(Some)
+                .map_err(io::Error::other),
+            error => Err(io::Error::from_raw_os_error(error as i32)),
+        }
+    }
+
+    fn is_enabled(state: StartupTaskState) -> bool {
+        matches!(
+            state,
+            StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy
+        )
+    }
 
     fn command(exe: &Path) -> OsString {
         let mut value = OsString::from("\"");
@@ -20,6 +48,9 @@ mod registration {
     }
 
     pub fn enabled() -> io::Result<bool> {
+        if let Some(task) = packaged_task()? {
+            return task.State().map(is_enabled).map_err(io::Error::other);
+        }
         let current = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(RUN, KEY_QUERY_VALUE)
             .and_then(|key| key.get_value::<OsString, _>(NAME));
@@ -31,6 +62,19 @@ mod registration {
     }
 
     pub fn set(enabled: bool) -> io::Result<()> {
+        if let Some(task) = packaged_task()? {
+            let state = if enabled {
+                task.RequestEnableAsync().and_then(|op| op.join())
+            } else {
+                task.Disable().and_then(|()| task.State())
+            }
+            .map_err(io::Error::other)?;
+            return if is_enabled(state) == enabled {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            };
+        }
         let user = RegKey::predef(HKEY_CURRENT_USER);
         if enabled {
             let (key, _) = user.create_subkey_with_flags(RUN, KEY_SET_VALUE)?;
@@ -39,6 +83,18 @@ mod registration {
             user.open_subkey_with_flags(RUN, KEY_SET_VALUE)?
                 .delete_value(NAME)
         }
+    }
+
+    #[test]
+    fn msix_startup_is_opt_in_and_runs_locked_in_the_background() {
+        let manifest = include_str!("../../../../packaging/windows/AppxManifest.xml");
+        assert!(manifest.contains(&format!(r#"TaskId="{TASK_ID}" Enabled="false""#)));
+        assert!(manifest.contains(r#"uap11:Parameters="--background""#));
+        assert!(is_enabled(StartupTaskState::Enabled));
+        assert!(is_enabled(StartupTaskState::EnabledByPolicy));
+        assert!(!is_enabled(StartupTaskState::DisabledByPolicy));
+        assert!(!is_enabled(StartupTaskState::DisabledByUser));
+        assert!(!is_enabled(StartupTaskState::Disabled));
     }
 
     #[test]

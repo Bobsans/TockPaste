@@ -1,10 +1,42 @@
 # Rust build output and local packages
 /target/
 /dist/
+__pycache__/
+*.pyc
+*.pdb
+*.log
+*.msix
+*.msixbundle
+*.msixupload
+*.appxupload
+
+# Local signing material and account data
+*.pfx
+*.p12
+*.key
+*.pem
+*.cer
+*.p7b
+credentials.json
+secrets.json
+
+# Partner Center exports, test instructions and unpublished submissions
+/store-private/
+listingData-*.csv
+store-export-*.csv
+TockPaste-import/
+listings.csv
+/packaging/windows/store/certification.txt
+/packaging/windows/store/demo-link.txt
+/packaging/windows/store/runFullTrust.txt
 
 # Local vaults, backups and lock files
 *.tockpaste
 *.tockpaste.lock
+*.tockpaste.bak
+*.tockpaste.tmp
+preferences.json
+/hello/
 
 # Editor and OS files
 /.idea/
