@@ -2,22 +2,29 @@
 
 ## [Unreleased]
 
-- Fix a gray flash on startup and flickering or blank windows when the quick panel is open in Windows Sandbox.
-- Organize Settings into Quick access, Interface, Security, and About. Version information and licenses now open inside Settings.
-- Check GitHub Releases for portable app updates in the background or from **Settings → About**. You can disable automatic checks in Settings. Microsoft Store installations use Store updates exclusively.
-- Flush the vault directory after atomic saves on Unix. Show a warning if the filesystem cannot confirm the update.
-- Improve recognition of blurred QR images and support older Budgie installations that use the GNOME settings daemon.
-- Update the desktop UI to eframe 0.34 and use its font renderer for the native Windows tray menu. Building from source now requires Rust 1.92 or newer.
-- Preserve readable settings when one value is incompatible. Back up damaged preferences before replacement and warn if settings cannot be saved.
-- Reject invalid TOTP records during deserialization and update the QR decoder.
-
-## [1.0.0] — 2026-12-13
+## [1.0.0] — 2026-12-14
 
 This is the first stable release of TockPaste for Windows, Linux, and macOS. Existing vaults open with your current master password. No conversion or reimport is needed.
 
-On Windows, the portable executable now shows its version in **Properties → Details**. The Windows ZIP remains available alongside the Linux and macOS archives.
+### Settings and updates
 
-Fixed a Windows issue that could leave a copied code on the clipboard after it expired. TockPaste preserves any newer text you copy.
+- Settings now has four sections — Quick access, Interface, Security, and About. Find version information and licenses in **Settings → About**.
+- The portable app checks GitHub Releases for updates in the background. You can turn off automatic checks or check manually in **Settings → About**. You choose when to download an update. Microsoft Store installations use Store updates exclusively.
+- TockPaste keeps readable settings if one value is incompatible, backs up damaged preferences before replacing them, and warns you if it cannot save changes.
+
+### Vaults and QR import
+
+- TockPaste no longer copies every secret in the vault when you edit, reorder, or import entries. If a save fails, you can retry without losing your edits.
+- TockPaste rejects invalid TOTP records when opening a vault and recognizes more blurred QR images.
+- On Linux and macOS, TockPaste now asks the filesystem to confirm the vault directory update after saving and warns you if confirmation fails.
+
+### Desktop fixes
+
+- Fixed a Windows issue that could leave an expired code on the clipboard. TockPaste preserves any newer text you copy.
+- Fixed a gray flash at startup and flickering or blank windows when the quick panel is open in Windows Sandbox. The portable Windows executable now shows its version in **Properties → Details**.
+- Added support for older Budgie installations that use the GNOME settings daemon.
+
+Building from source now requires Rust 1.92 or newer. The desktop interface uses eframe 0.34, including its font renderer for the native Windows tray menu.
 
 ## [0.6.0] — 2026-12-13
 
