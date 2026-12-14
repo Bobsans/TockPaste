@@ -228,20 +228,21 @@ pub fn drag_area(ui: &Ui, rect: Rect, main: bool) {
 }
 
 pub fn title_bar(
-    ctx: &egui::Context,
+    root_ui: &mut Ui,
     locale: Locale,
     brand: &str,
     main: bool,
     can_close: bool,
     actions: impl FnOnce(&mut Ui),
 ) -> bool {
+    let ctx = &root_ui.ctx().clone();
     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
     let inset = frame_inset(ctx);
-    egui::TopBottomPanel::top("window-title")
-        .exact_height(HEADER_HEIGHT + f32::from(inset))
+    egui::Panel::top("window-title")
+        .exact_size(HEADER_HEIGHT + f32::from(inset))
         .show_separator_line(false)
         .frame(
-            // TopBottomPanel deducts only inner margins from its exact height.
+            // Panel deducts only inner margins from its exact height.
             // An outer top margin would reserve the Linux shadow twice.
             egui::Frame::new().inner_margin(egui::Margin {
                 top: 8 + inset,
@@ -250,7 +251,7 @@ pub fn title_bar(
                 right: GUTTER + inset,
             }),
         )
-        .show(ctx, |ui| {
+        .show_inside(root_ui, |ui| {
             let mut closed = false;
             ui.horizontal_centered(|ui| {
                 let drag_left = ui.next_widget_position().x;
@@ -402,7 +403,7 @@ mod tests {
             crate::views::configure_style(&ctx);
             let action_center = std::cell::Cell::new(egui::Pos2::ZERO);
             let render = |events| {
-                ctx.run(
+                ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -411,9 +412,9 @@ mod tests {
                         events,
                         ..Default::default()
                     },
-                    |ctx| {
+                    |root_ui| {
                         title_bar(
-                            ctx,
+                            root_ui,
                             Locale::from_code("en"),
                             "TockPaste",
                             true,
@@ -449,10 +450,18 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_embed_viewports(false);
         crate::views::configure_style(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            title_bar(ctx, Locale::from_code("en"), "Test", false, true, |_| {});
+        let _ = ctx.run_ui(egui::RawInput::default(), |root_ui| {
+            let ctx = &root_ui.ctx().clone();
+            title_bar(
+                root_ui,
+                Locale::from_code("en"),
+                "Test",
+                false,
+                true,
+                |_| {},
+            );
             assert_eq!(
-                ctx.available_rect().top() - ctx.content_rect().top(),
+                root_ui.available_rect_before_wrap().top() - ctx.content_rect().top(),
                 HEADER_HEIGHT + f32::from(frame_inset(ctx))
             );
         });
@@ -468,7 +477,8 @@ mod tests {
             .get_mut(&ViewportId::ROOT)
             .unwrap()
             .outer_rect = Some(Rect::from_min_size(pos2(100.0, 100.0), vec2(1000.0, 720.0)));
-        let _ = ctx.run(input, |ctx| {
+        let _ = ctx.run_ui(input, |root_ui| {
+            let ctx = &root_ui.ctx().clone();
             let first = child_viewport(ctx, id, "Test", [500.0, 180.0]);
             let resized = child_viewport(ctx, id, "Test", [500.0, 408.0]);
             assert_eq!(first.visible, Some(false));
@@ -516,7 +526,11 @@ impl NativeFrame {
 
     pub fn paint_shell(&self, ctx: &egui::Context, transparency: u8) {
         // Paint just one translucent layer across the caption, body and footer.
-        let fill = shell_color(ctx.style().visuals.panel_fill, self.glass, transparency);
+        let fill = shell_color(
+            ctx.global_style().visuals.panel_fill,
+            self.glass,
+            transparency,
+        );
         let painter = ctx.layer_painter(egui::LayerId::background());
         let inset = frame_inset(ctx);
         let rect = ctx.content_rect().shrink(f32::from(inset));
@@ -529,7 +543,7 @@ impl NativeFrame {
                 painter.rect_stroke(
                     rect,
                     0,
-                    Stroke::new(1.0_f32, ctx.style().visuals.weak_text_color()),
+                    Stroke::new(1.0_f32, ctx.global_style().visuals.weak_text_color()),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -548,7 +562,12 @@ impl NativeFrame {
             fill,
             Stroke::new(
                 1.0_f32,
-                ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
+                ctx.global_style()
+                    .visuals
+                    .widgets
+                    .noninteractive
+                    .bg_stroke
+                    .color,
             ),
             egui::StrokeKind::Inside,
         );
@@ -630,7 +649,7 @@ impl NativeFrame {
                 self,
                 handle,
                 owner.and_then(|owner| owner.last.map(|(handle, _)| handle)),
-                ctx.style().visuals.dark_mode,
+                ctx.global_style().visuals.dark_mode,
             );
             if !ready {
                 return;
@@ -671,16 +690,6 @@ impl NativeFrame {
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
                 ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
-        }
-    }
-
-    #[cfg(not(windows))]
-    pub fn show_toast(&mut self, ctx: &egui::Context, _title: &str) {
-        if !self.shown {
-            #[cfg(target_os = "linux")]
-            crate::platform::skip_taskbar(_title);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-            self.shown = true;
         }
     }
 }

@@ -22,9 +22,11 @@ To render a single locale, set `TOCKPASTE_STORE_LOCALE` to a catalog code such a
 
 The ZIP includes the public preview, listing text, screenshots, this guide and the 300 × 300 tile. Keep submission notes, credentials and Partner Center exports outside this directory. The generator works without them.
 
+The generator checks PNG dimensions, chunk order and checksums, the compressed image stream, scanline lengths, filter bytes and the final IEND chunk. Regenerate a rejected image before packaging. Run the validation tests from the workspace root with `python -B -m unittest discover -s tools -p "test_*.py"`.
+
 ## Optional folder import
 
-Export a fresh CSV from **Store listings** in Partner Center. The template supplies Microsoft's Field, ID and Type columns. Keep the original export. The following command generates a separate import folder for the first submission.
+Export a fresh CSV from **Store listings** in Partner Center. The template supplies Microsoft's Field, ID and Type columns. Keep the original export outside `dist/TockPaste-import` and separate from its generated `listings.csv`, including hard links. The following command generates a separate import folder for the first submission.
 
 ```powershell
 python tools/prepare-store.py --template path/to/export.csv

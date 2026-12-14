@@ -40,7 +40,7 @@ On any platform, click the magnifying glass in the title bar to open the quick p
 - **Personal or work account?** Search by service, record title, or account. The account under each title helps you tell multiple logins for the same site apart.
 - **Code about to expire?** The ring next to each record shows the time left. With less than three seconds remaining, TockPaste waits for the next code and copies it.
 - **Offline?** TockPaste generates codes, searches records, and reads QR codes locally.
-- **Shared computer?** Enable **Require a password for every code**. On Windows, you can also unlock with Windows Hello and open the panel while TockPaste runs in the tray.
+- **Shared computer?** Enable **Require a password for every code**. Turning it off requires your master password. Lock the vault before stepping away to protect the open editing session. On Windows, you can also unlock with Windows Hello and open the panel while TockPaste runs in the tray.
 
 ### Start at login
 

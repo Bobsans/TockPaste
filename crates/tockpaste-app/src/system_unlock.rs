@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, mpsc};
 
 use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
@@ -25,9 +25,73 @@ const OUTDATED: Message = Message::new("hello_outdated");
 const IO_ERROR: Message = Message::new("hello_io_error");
 const REPAIR_REQUIRED: Message = Message::new("hello_repair_required");
 
+#[cfg(all(test, feature = "store-tools"))]
 pub fn available() -> bool {
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(profile::available)
+    profile::availability() == Availability::Available
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    NotConfigured,
+    Unavailable,
+    Failed,
+}
+
+#[derive(Default)]
+pub struct AvailabilityCheck {
+    cached: Option<Availability>,
+    pending: Option<mpsc::Receiver<Availability>>,
+    stale: bool,
+}
+
+impl AvailabilityCheck {
+    pub fn invalidate(&mut self) {
+        self.cached = None;
+        self.stale = self.pending.is_some();
+    }
+
+    pub fn poll(&mut self, ctx: &eframe::egui::Context) -> Option<Availability> {
+        self.poll_with(|| {
+            let (send, receive) = mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::Builder::new()
+                .name("hello-availability".into())
+                .spawn(move || {
+                    let status = std::panic::catch_unwind(profile::availability)
+                        .unwrap_or(Availability::Failed);
+                    if send.send(status).is_ok() {
+                        ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
+                    }
+                })
+                .ok()?;
+            Some(receive)
+        })
+    }
+
+    fn poll_with(
+        &mut self,
+        start: impl FnOnce() -> Option<mpsc::Receiver<Availability>>,
+    ) -> Option<Availability> {
+        if let Some(rx) = &self.pending {
+            let status = match rx.try_recv() {
+                Ok(status) => status,
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => Availability::Failed,
+            };
+            self.pending = None;
+            if !std::mem::take(&mut self.stale) {
+                self.cached = Some(status);
+            }
+        }
+        if self.cached.is_none() {
+            self.pending = start();
+            if self.pending.is_none() {
+                self.cached = Some(Availability::Failed);
+            }
+        }
+        self.cached
+    }
 }
 
 #[derive(Clone)]
@@ -40,15 +104,14 @@ struct CeremonyState {
 }
 
 impl Ceremony {
-    pub fn new(locale: Locale) -> Result<Self, Message> {
-        if !available() {
-            return Err(UNAVAILABLE);
-        }
-        Ok(Self(Arc::new(CeremonyState {
+    pub fn new(locale: Locale) -> Self {
+        // Only a live verification result can authorize an operation. The
+        // settings availability indicator is advisory and may be out of date.
+        Self(Arc::new(CeremonyState {
             consent: Default::default(),
             cancelled: AtomicBool::new(false),
             locale,
-        })))
+        }))
     }
 
     pub fn cancel(&self) {
@@ -298,6 +361,133 @@ fn valid_credential_id(len: usize) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[ignore = "requests Windows Hello consent for a temporary synthetic vault"]
+    fn interactive_hello_unlock() {
+        use eframe::egui;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        assert_eq!(profile::availability(), Availability::Available);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.tockpaste");
+        let locks = directory.path().join("locks");
+        let vault = Vault::create(&path, "temporary local test", locks.clone()).unwrap();
+        let mut key = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *key).unwrap();
+        let binding = Binding {
+            credential: Credential::Profile {
+                protected_key: profile::protect(&mut key).unwrap(),
+            },
+            local_key: vault.seal_local_key(&key).unwrap(),
+        };
+        drop(key);
+        drop(vault);
+        let ceremony = Ceremony::new(Locale::from_code("ru"));
+        let consent = ceremony.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        struct Check {
+            start: Option<Box<dyn FnOnce(isize)>>,
+            done: Arc<AtomicBool>,
+        }
+        impl eframe::App for Check {
+            fn ui(&mut self, root_ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+                let ctx = &root_ui.ctx().clone();
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
+                    ui.heading("TockPaste · Windows Hello");
+                    ui.label("Verify access to a temporary test vault");
+                });
+                if self.done.load(Ordering::Acquire) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else if ctx.cumulative_frame_nr() > 0
+                    && let Some(start) = self.start.take()
+                {
+                    let RawWindowHandle::Win32(handle) = frame.window_handle().unwrap().as_raw()
+                    else {
+                        unreachable!()
+                    };
+                    start(handle.hwnd.get());
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = done.clone();
+        let start = Box::new(move |window| {
+            std::thread::spawn(move || {
+                let _directory = directory;
+                let result = binding.open(&path, locks, window, &consent).map(|_| ());
+                let _ = send.send(result);
+                finished.store(true, Ordering::Release);
+            });
+        });
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size([410., 110.]),
+            event_loop_builder: Some(Box::new(|builder| {
+                use winit::platform::windows::EventLoopBuilderExtWindows;
+                builder.with_any_thread(true);
+            })),
+            ..Default::default()
+        };
+        eframe::run_native(
+            "TockPaste · Windows Hello test",
+            options,
+            Box::new(move |_| {
+                Ok(Box::new(Check {
+                    start: Some(start),
+                    done,
+                }))
+            }),
+        )
+        .unwrap();
+        ceremony.cancel();
+        receive
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn availability_refreshes_without_overlapping_or_reusing_stale_checks() {
+        let mut check = AvailabilityCheck::default();
+        let (first, rx) = mpsc::channel();
+        assert_eq!(check.poll_with(|| Some(rx)), None);
+        assert_eq!(check.poll_with(|| panic!("duplicate request")), None);
+        first.send(Availability::NotConfigured).unwrap();
+        assert_eq!(
+            check.poll_with(|| panic!()),
+            Some(Availability::NotConfigured)
+        );
+        assert_eq!(
+            check.poll_with(|| panic!()),
+            Some(Availability::NotConfigured)
+        );
+        for state in [
+            Availability::Available,
+            Availability::Unavailable,
+            Availability::Failed,
+            Availability::Available,
+        ] {
+            check.invalidate();
+            let (send, rx) = mpsc::channel();
+            assert_eq!(check.poll_with(|| Some(rx)), None);
+            send.send(state).unwrap();
+            assert_eq!(check.poll_with(|| panic!()), Some(state));
+        }
+        check.invalidate();
+        let (old, rx) = mpsc::channel();
+        assert_eq!(check.poll_with(|| Some(rx)), None);
+        check.invalidate();
+        assert_eq!(
+            check.poll_with(|| panic!("old check still in flight")),
+            None
+        );
+        old.send(Availability::NotConfigured).unwrap();
+        let (fresh, rx) = mpsc::channel();
+        assert_eq!(check.poll_with(|| Some(rx)), None);
+        fresh.send(Availability::Available).unwrap();
+        assert_eq!(check.poll_with(|| panic!()), Some(Availability::Available));
+    }
 
     #[test]
     fn existing_passkey_binding_can_be_replaced_by_a_profile_binding() {

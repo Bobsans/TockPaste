@@ -4,7 +4,7 @@ use std::ptr::{null, null_mut};
 use std::sync::Arc;
 
 use crate::views::icons::{ActionIcon, FONT};
-use ab_glyph::{Font, FontRef};
+use eframe::egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, epaint::text::Fonts};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
@@ -293,15 +293,31 @@ struct PopupMenu {
     bitmaps: Vec<HBITMAP>,
 }
 
-fn menu_icon(icon: ActionIcon, size: i32) -> Option<HBITMAP> {
+fn menu_fonts() -> Fonts {
+    let mut defs = FontDefinitions::empty();
+    defs.font_data
+        .insert("Lucide".into(), FontData::from_static(FONT).into());
+    defs.families
+        .insert(FontFamily::Proportional, vec!["Lucide".into()]);
+    Fonts::new(Default::default(), defs)
+}
+
+fn menu_icon(fonts: &mut Fonts, icon: ActionIcon, size: i32) -> Option<HBITMAP> {
     if !(1..=256).contains(&size) {
         return None;
     }
-    let font = FontRef::try_from_slice(FONT).ok()?;
-    let glyph = font.outline_glyph(font.glyph_id(icon.glyph()).with_scale(size as f32))?;
-    let bounds = glyph.px_bounds();
-    let left = (size - bounds.width() as i32) / 2;
-    let top = (size - bounds.height() as i32) / 2;
+    let text = fonts.with_pixels_per_point(1.0).layout_no_wrap(
+        icon.glyph().to_string(),
+        FontId::proportional(size as f32),
+        Color32::WHITE,
+    );
+    let uv = text.rows.first()?.glyphs.first()?.uv_rect;
+    if uv.is_nothing() {
+        return None;
+    }
+    let atlas = fonts.texture_atlas().image();
+    let left = (size - i32::from(uv.max[0] - uv.min[0])) / 2;
+    let top = (size - i32::from(uv.max[1] - uv.min[1])) / 2;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -325,14 +341,17 @@ fn menu_icon(icon: ActionIcon, size: i32) -> Option<HBITMAP> {
         unsafe { std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (size * size) as usize) };
     pixels.fill([0; 4]);
     let [red, green, blue, _] = unsafe { GetSysColor(COLOR_MENUTEXT) }.to_le_bytes();
-    glyph.draw(|x, y, coverage| {
-        let x = left + x as i32;
-        let y = top + y as i32;
-        if (0..size).contains(&x) && (0..size).contains(&y) {
-            pixels[(y * size + x) as usize] = [blue, green, red, 255]
-                .map(|channel| (f32::from(channel) * coverage).round() as u8);
+    for row in uv.min[1]..uv.max[1] {
+        let y = top + i32::from(row - uv.min[1]);
+        for col in uv.min[0]..uv.max[0] {
+            let x = left + i32::from(col - uv.min[0]);
+            if (0..size).contains(&x) && (0..size).contains(&y) {
+                let alpha = atlas[(usize::from(col), usize::from(row))].a();
+                pixels[(y * size + x) as usize] = [blue, green, red, 255]
+                    .map(|channel| ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8);
+            }
         }
-    });
+    }
     Some(bitmap)
 }
 
@@ -347,6 +366,7 @@ impl PopupMenu {
             bitmaps: Vec::new(),
         };
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+        let mut fonts = menu_fonts();
         for (id, label, command) in menu_items(unlocked) {
             let label: Vec<_> = locale.text(label).encode_utf16().chain([0]).collect();
             let flags = if command.is_some() {
@@ -377,7 +397,7 @@ impl PopupMenu {
                 Some(Command::Exit) => ActionIcon::Exit,
                 _ => continue,
             };
-            if let Some(bitmap) = menu_icon(icon, size) {
+            if let Some(bitmap) = menu_icon(&mut fonts, icon, size) {
                 menu.bitmaps.push(bitmap);
                 let item = MENUITEMINFOW {
                     cbSize: size_of::<MENUITEMINFOW>() as u32,
@@ -490,6 +510,7 @@ mod tests {
 
     #[test]
     fn menu_glyphs_render_at_multiple_dpi_scales() {
+        let mut fonts = menu_fonts();
         for size in [16, 20, 32] {
             for icon in [
                 ActionIcon::Window,
@@ -498,7 +519,7 @@ mod tests {
                 ActionIcon::Info,
                 ActionIcon::Exit,
             ] {
-                let bitmap = menu_icon(icon, size).expect("rasterized menu icon");
+                let bitmap = menu_icon(&mut fonts, icon, size).expect("rasterized menu icon");
                 assert_ne!(unsafe { DeleteObject(bitmap) }, 0);
             }
         }

@@ -40,6 +40,7 @@ pub struct PasswordEntry {
 
 pub enum Dialog {
     Unlock(PasswordEntry),
+    ConfirmSession(PasswordEntry),
     Open {
         path: PathBuf,
         password: PasswordEntry,
@@ -65,6 +66,8 @@ pub struct TockPaste {
     pub preferences: Preferences,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub autostart: Option<Result<bool, ()>>,
+    #[cfg(target_os = "linux")]
+    pub autostart_replacement: Option<Vec<u8>>,
     locale: Locale,
     pub page: Page,
     pub path: Option<PathBuf>,
@@ -77,9 +80,12 @@ pub struct TockPaste {
     pub focus_dialog: bool,
     #[cfg(windows)]
     pub try_dialog_hello: bool,
+    #[cfg(windows)]
+    pub hello_availability: crate::system_unlock::AvailabilityCheck,
     pub hotkey_capture_error: Option<Message>,
     pub quick: Option<Quick>,
     pub flash: Option<(Message, bool)>,
+    pub password_notice: Option<(Message, bool)>,
     pub platform: Platform,
     pub root_frame: NativeFrame,
     pub dialog_frame: NativeFrame,
@@ -110,6 +116,9 @@ impl TockPaste {
     ) -> Self {
         let locale = Locale::from_code(&preferences.language);
         let path = preferences.last_file.clone().or_else(|| {
+            if preferences.warning().is_some() {
+                return None;
+            }
             data_directory()
                 .map(|directory| directory.join("vault.tockpaste"))
                 .filter(|path| path.is_file())
@@ -131,6 +140,8 @@ impl TockPaste {
             preferences,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             autostart: None,
+            #[cfg(target_os = "linux")]
+            autostart_replacement: None,
             locale,
             page: Page::Entries,
             path,
@@ -143,9 +154,12 @@ impl TockPaste {
             focus_dialog: true,
             #[cfg(windows)]
             try_dialog_hello: !background,
+            #[cfg(windows)]
+            hello_availability: Default::default(),
             hotkey_capture_error: None,
             quick: None,
             flash: None,
+            password_notice: None,
             platform,
             root_frame: NativeFrame::default(),
             dialog_frame: NativeFrame::default(),
@@ -247,8 +261,10 @@ impl TockPaste {
     }
 
     pub fn save_preferences(&mut self) {
-        if self.preferences.save().is_err() {
-            self.flash = Some((Message::new("preferences_save_error"), true));
+        match self.preferences.save() {
+            Ok(true) => self.flash = Some((Message::new("preferences_backup_saved"), false)),
+            Ok(false) => {}
+            Err(_) => self.flash = Some((Message::new("preferences_save_error"), true)),
         }
     }
 
@@ -390,6 +406,8 @@ impl TockPaste {
         }
         match self.platform.take_hotkey_capture() {
             Some(Ok(Some(binding))) => match self.platform.set_hotkey(&binding) {
+                #[cfg(target_os = "linux")]
+                Ok(()) if self.platform.hotkey_pending() => {}
                 Ok(()) if self.preferences.hotkey != binding => {
                     self.preferences.hotkey = binding;
                     self.save_preferences();
@@ -415,8 +433,15 @@ impl TockPaste {
             })
         {
             self.autostart = None;
+            #[cfg(target_os = "linux")]
+            {
+                self.autostart_replacement = None;
+            }
+            #[cfg(windows)]
+            self.hello_availability.invalidate();
         }
-        self.root_frame.root(frame, ctx.style().visuals.dark_mode);
+        self.root_frame
+            .root(frame, ctx.global_style().visuals.dark_mode);
         #[cfg(windows)]
         self.platform.bind_main_window(frame);
         let mut commands = std::mem::take(&mut self.startup_commands);
@@ -444,6 +469,15 @@ impl TockPaste {
                 Command::Settings => self.open_settings(ctx),
                 #[cfg(target_os = "linux")]
                 Command::StartQuick => self.start_quick(ctx),
+                #[cfg(target_os = "linux")]
+                Command::ShortcutUpdated => {
+                    if let Some(binding) = self.platform.portal_binding()
+                        && self.preferences.hotkey != binding
+                    {
+                        self.preferences.hotkey = binding.to_owned();
+                        self.save_preferences();
+                    }
+                }
                 Command::Quick => self.open_quick(ctx),
                 Command::Lock => self.lock(),
                 Command::About => self.open_about(ctx),
@@ -473,14 +507,20 @@ impl TockPaste {
                 self.close_main(ctx);
             }
         }
-        if self.root_visible && !ctx.input(|input| input.viewport().minimized.unwrap_or(false)) {
-            self.render_main(ctx);
-        }
+    }
+
+    fn update_children(&mut self, ctx: &egui::Context) {
         if self.quick.is_none() {
             self.quick_frame = NativeFrame::default();
             window::forget_child_position(ctx, crate::views::quick_id());
         }
         if self.dialog.is_some() {
+            if !self.dialog_frame.is_shown() && crate::platform::direct_repaint() {
+                // ShowMainWindow can restore the root and request an unlock dialog
+                // in one command. Wait for the restored root's native redraw.
+                ctx.request_repaint();
+                return;
+            }
             // Map the main Wayland surface first so it cannot cover its unlock dialog.
             #[cfg(target_os = "linux")]
             if ctx.cumulative_frame_nr() == 0
@@ -522,30 +562,85 @@ impl Desktop {
     fn show_independent(
         &self,
         ctx: &egui::Context,
+        root_ui: Option<&mut egui::Ui>,
         id: egui::ViewportId,
         viewport: Option<(egui::ViewportBuilder, bool)>,
-        paint: fn(&mut TockPaste, &egui::Context, egui::ViewportClass) -> bool,
+        paint: fn(&mut TockPaste, &mut egui::Ui, egui::ViewportClass) -> bool,
     ) {
         let Some((builder, shown)) = viewport else {
             return;
         };
         if ctx.embed_viewports() {
-            paint(&mut self.0.borrow_mut(), ctx, egui::ViewportClass::Embedded);
+            let Some(root_ui) = root_ui else { return };
+            paint(
+                &mut self.0.borrow_mut(),
+                root_ui,
+                egui::ViewportClass::EmbeddedWindow,
+            );
             return;
         }
-        // Paint the hidden native window once before it is shown, then let it repaint on its own.
+        // A minimized or hidden root may be repainted from winit's new_events,
+        // outside the scope in which eframe can create an immediate viewport.
+        // In that case let the child's own first redraw show it.
+        let visible_root =
+            root_ui.is_some() && self.0.borrow().root_visible && !crate::platform::direct_repaint();
         if !shown
-            && !ctx.show_viewport_immediate(id, builder.clone(), |ctx, class| {
-                paint(&mut self.0.borrow_mut(), ctx, class)
+            && visible_root
+            && !ctx.show_viewport_immediate(id, builder.clone(), |ui, class| {
+                paint(&mut self.0.borrow_mut(), ui, class)
             })
         {
             return;
         }
-        ctx.show_viewport_deferred(id, builder, move |ctx, class| {
+        ctx.show_viewport_deferred(id, builder, move |ui, class| {
             if let Some(app) = DESKTOP_APP.with_borrow(Weak::upgrade) {
-                paint(&mut app.borrow_mut(), ctx, class);
+                paint(&mut app.borrow_mut(), ui, class);
             }
         });
+        if !shown {
+            ctx.request_repaint_of(id);
+        }
+    }
+
+    fn show_children(&self, ctx: &egui::Context, mut root_ui: Option<&mut egui::Ui>) {
+        self.0.borrow_mut().update_children(ctx);
+        #[cfg(not(windows))]
+        self.0.borrow_mut().render_copy_toast(ctx);
+        let quick = {
+            let app = self.0.borrow();
+            app.quick_viewport(ctx)
+                .map(|builder| (builder, app.quick_frame.is_shown()))
+        };
+        self.show_independent(
+            ctx,
+            root_ui.as_deref_mut(),
+            crate::views::quick_id(),
+            quick,
+            TockPaste::paint_quick,
+        );
+        let about = self.0.borrow().about_viewport(ctx);
+        #[cfg(windows)]
+        let about_ui = root_ui.as_deref_mut();
+        #[cfg(not(windows))]
+        let about_ui = root_ui;
+        self.show_independent(
+            ctx,
+            about_ui,
+            crate::views::about_id(),
+            about,
+            TockPaste::paint_about,
+        );
+        #[cfg(windows)]
+        {
+            let menu = self.0.borrow().tray_viewport(ctx);
+            self.show_independent(
+                ctx,
+                root_ui,
+                crate::views::tray::id(),
+                menu,
+                TockPaste::paint_tray,
+            );
+        }
     }
 }
 
@@ -554,23 +649,24 @@ impl eframe::App for Desktop {
         [0.0; 4]
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // eframe skips App::ui when the root is minimized or occluded. Keep
+        // processing locks, tray events and native child viewports in that case.
         self.0.borrow_mut().update_main(ctx, frame);
-        #[cfg(not(windows))]
-        self.0.borrow_mut().render_copy_toast(ctx);
-        let quick = {
-            let app = self.0.borrow();
-            app.quick_viewport(ctx)
-                .map(|builder| (builder, app.quick_frame.is_shown()))
-        };
-        self.show_independent(ctx, crate::views::quick_id(), quick, TockPaste::paint_quick);
-        let about = self.0.borrow().about_viewport(ctx);
-        self.show_independent(ctx, crate::views::about_id(), about, TockPaste::paint_about);
-        #[cfg(windows)]
-        {
-            let menu = self.0.borrow().tray_viewport(ctx);
-            self.show_independent(ctx, crate::views::tray::id(), menu, TockPaste::paint_tray);
+        if !ctx.embed_viewports() && ctx.input(|i| i.viewport().visible() == Some(false)) {
+            self.show_children(ctx, None);
         }
+    }
+
+    fn ui(&mut self, root_ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = &root_ui.ctx().clone();
+        {
+            let mut app = self.0.borrow_mut();
+            if app.root_visible && !app.exiting {
+                app.render_main(root_ui);
+            }
+        }
+        self.show_children(ctx, Some(root_ui));
     }
 }
 

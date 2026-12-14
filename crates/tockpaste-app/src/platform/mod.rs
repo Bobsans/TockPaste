@@ -27,7 +27,13 @@ mod windows_hotkey;
 mod windows_tray;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) use event_loop::direct_repaint;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use event_loop::{UiContext, run_native};
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) fn direct_repaint() -> bool {
+    false
+}
 #[cfg(windows)]
 pub use windows::{Platform, SingleInstance};
 
@@ -39,6 +45,8 @@ pub enum Command {
     Settings,
     #[cfg(target_os = "linux")]
     StartQuick,
+    #[cfg(target_os = "linux")]
+    ShortcutUpdated,
     Quick,
     Lock,
     About,

@@ -1,11 +1,11 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
-use crate::locale::{AUTO_LANGUAGE, Locale};
+use crate::locale::{AUTO_LANGUAGE, Locale, Message};
 use crate::palette::Palette;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +50,17 @@ impl Appearance {
     }
 }
 
+const MAX_PREFERENCES_BYTES: usize = 32 * 1024;
+
+#[derive(Default)]
+pub(crate) enum Profile {
+    #[default]
+    Missing,
+    Loaded(Vec<u8>),
+    Recovered(Vec<u8>),
+    Unreadable,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -61,6 +72,10 @@ pub struct Preferences {
     pub hotkey: String,
     pub show_tray_icon: bool,
     pub last_file: Option<PathBuf>,
+    #[serde(flatten)]
+    pub(crate) extra: serde_json::Map<String, serde_json::Value>,
+    #[serde(skip)]
+    pub(crate) profile: Profile,
 }
 
 impl Default for Preferences {
@@ -74,6 +89,8 @@ impl Default for Preferences {
             hotkey: "Ctrl+Alt+Y".into(),
             show_tray_icon: true,
             last_file: None,
+            extra: Default::default(),
+            profile: Profile::Missing,
         }
     }
 }
@@ -157,31 +174,236 @@ pub fn data_directory() -> Option<PathBuf> {
     }
 }
 
+fn read_profile(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_file() => {
+            return Err(io::Error::other("Expected a regular preferences file"));
+        }
+        Ok(_) => {}
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_PREFERENCES_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_PREFERENCES_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Preferences exceed size limit",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
 impl Preferences {
     pub fn load() -> Self {
-        let Some(directory) = data_directory() else {
-            return Self::default();
-        };
-        let Ok(file) = File::open(directory.join("preferences.json")) else {
-            return Self::default();
-        };
-        let mut contents = Vec::new();
-        if file.take(32 * 1024).read_to_end(&mut contents).is_err() {
-            return Self::default();
+        match data_directory() {
+            Some(directory) => Self::load_from(&directory),
+            None => Self {
+                profile: Profile::Unreadable,
+                ..Self::default()
+            },
         }
-        serde_json::from_slice(&contents).unwrap_or_default()
     }
 
-    pub fn save(&self) -> io::Result<()> {
+    fn load_from(directory: &Path) -> Self {
+        let bytes = match read_profile(&directory.join("preferences.json")) {
+            Ok(None) => return Self::default(),
+            Ok(Some(bytes)) => bytes,
+            Err(_) => {
+                return Self {
+                    profile: Profile::Unreadable,
+                    ..Self::default()
+                };
+            }
+        };
+        if let Ok(mut prefs) = serde_json::from_slice::<Self>(&bytes) {
+            prefs.profile = Profile::Loaded(bytes);
+            return prefs;
+        }
+        // Salvage independent fields using the same schema and defaults as a normal load.
+        let mut values =
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+                .unwrap_or_default();
+        values.retain(|name, value| {
+            serde_json::from_value::<Self>(serde_json::json!({(name): value})).is_ok()
+        });
+        let mut prefs = serde_json::from_value::<Self>(values.into()).unwrap_or_default();
+        prefs.profile = Profile::Recovered(bytes);
+        prefs
+    }
+
+    pub fn warning(&self) -> Option<Message> {
+        match self.profile {
+            Profile::Recovered(_) => Some(Message::new("preferences_recovered")),
+            Profile::Unreadable => Some(Message::new("preferences_unreadable")),
+            _ => None,
+        }
+    }
+
+    pub fn save(&mut self) -> io::Result<bool> {
         let directory =
             data_directory().ok_or_else(|| io::Error::other("No application data directory"))?;
-        fs::create_dir_all(&directory)?;
-        let mut file = tempfile::NamedTempFile::new_in(&directory)?;
-        serde_json::to_writer(&mut file, self)?;
+        self.save_to(&directory)
+    }
+
+    // Returns true only when this save preserved a damaged profile in a separate file.
+    fn save_to(&mut self, directory: &Path) -> io::Result<bool> {
+        let expected = match &self.profile {
+            Profile::Missing => None,
+            Profile::Loaded(bytes) | Profile::Recovered(bytes) => Some(bytes.as_slice()),
+            Profile::Unreadable => {
+                return Err(io::Error::other("Cannot replace unread preferences"));
+            }
+        };
+        let bytes = serde_json::to_vec(self)?;
+        if bytes.len() > MAX_PREFERENCES_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Preferences exceed size limit",
+            ));
+        }
+        let path = directory.join("preferences.json");
+        fs::create_dir_all(directory)?;
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        file.write_all(&bytes)?;
         file.flush()?;
         file.as_file().sync_all()?;
-        file.persist(directory.join("preferences.json"))
-            .map_err(|error| error.error)?;
-        Ok(())
+        if read_profile(&path)?.as_deref() != expected {
+            return Err(io::Error::other("Preferences changed on disk"));
+        }
+        let recovered = matches!(self.profile, Profile::Recovered(_));
+        if let Profile::Recovered(original) = &self.profile {
+            let mut backup = tempfile::Builder::new()
+                .prefix("preferences-recovery-")
+                .suffix(".json")
+                .tempfile_in(directory)?;
+            backup.write_all(original)?;
+            backup.as_file().sync_all()?;
+            backup.keep().map_err(|error| error.error)?;
+            if read_profile(&path)?.as_deref() != expected {
+                return Err(io::Error::other("Preferences changed during recovery"));
+            }
+        }
+        if expected.is_some() {
+            file.persist(path).map_err(|error| error.error)?;
+        } else {
+            file.persist_noclobber(path).map_err(|error| error.error)?;
+        }
+        self.profile = Profile::Loaded(bytes);
+        Ok(recovered)
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn backups(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("preferences-recovery-")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn valid_fields_survive_an_unknown_enum_and_the_original_is_saved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let original = br#"{"appearance":"Future","last_file":"test.tockpaste","language":"en","show_tray_icon":false,"future":{"option":7}}"#;
+        fs::write(&path, original).unwrap();
+        let mut prefs = Preferences::load_from(dir.path());
+        assert_eq!(prefs.warning(), Some(Message::new("preferences_recovered")));
+        assert_eq!(
+            prefs.last_file.as_deref(),
+            Some(Path::new("test.tockpaste"))
+        );
+        assert!(prefs.appearance == Appearance::System);
+        assert!(!prefs.show_tray_icon);
+        assert_eq!(prefs.language, "en");
+        assert!(backups(dir.path()).is_empty());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        prefs.appearance = Appearance::Dark;
+        assert!(prefs.save_to(dir.path()).unwrap());
+        assert!(prefs.warning().is_none());
+        assert!(!prefs.save_to(dir.path()).unwrap());
+        let copies = backups(dir.path());
+        assert_eq!(copies.len(), 1);
+        assert_eq!(fs::read(&copies[0]).unwrap(), original);
+        let restored = Preferences::load_from(dir.path());
+        assert!(restored.appearance == Appearance::Dark);
+        assert_eq!(restored.extra["future"]["option"], 7);
+        assert_eq!(restored.last_file, prefs.last_file);
+        assert!(restored.warning().is_none());
+    }
+
+    #[test]
+    fn malformed_json_is_backed_up_before_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        fs::write(&path, b"{truncated").unwrap();
+        let mut prefs = Preferences::load_from(dir.path());
+        assert!(prefs.warning().is_some());
+        assert!(prefs.save_to(dir.path()).unwrap());
+        assert_eq!(fs::read(&backups(dir.path())[0]).unwrap(), b"{truncated");
+        assert!(Preferences::load_from(dir.path()).warning().is_none());
+    }
+
+    #[test]
+    fn read_failure_and_later_disk_changes_cannot_be_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let mut fresh = Preferences::load_from(dir.path());
+        assert!(fresh.warning().is_none());
+        fs::create_dir(&path).unwrap();
+        let mut failed = Preferences::load_from(dir.path());
+        assert_eq!(
+            failed.warning(),
+            Some(Message::new("preferences_unreadable"))
+        );
+        fs::remove_dir(&path).unwrap();
+        let valid = br#"{"language":"de"}"#;
+        fs::write(&path, valid).unwrap();
+        assert!(failed.save_to(dir.path()).is_err());
+        assert!(fresh.save_to(dir.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), valid);
+        let mut restored = Preferences::load_from(dir.path());
+        assert_eq!(restored.language, "de");
+        fs::write(&path, b"{}").unwrap();
+        assert!(restored.save_to(dir.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{}");
+        assert!(backups(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn read_and_write_use_the_same_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let mut prefs = Preferences::load_from(dir.path());
+        assert!(!prefs.save_to(dir.path()).unwrap());
+        let saved = fs::read(&path).unwrap();
+        prefs.hotkey = "a".repeat(MAX_PREFERENCES_BYTES);
+        assert!(prefs.save_to(dir.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        let mut bytes = b"{}".to_vec();
+        bytes.resize(MAX_PREFERENCES_BYTES, b' ');
+        fs::write(&path, &bytes).unwrap();
+        assert!(Preferences::load_from(dir.path()).warning().is_none());
+        bytes.push(b' ');
+        fs::write(&path, &bytes).unwrap();
+        let mut large = Preferences::load_from(dir.path());
+        assert_eq!(
+            large.warning(),
+            Some(Message::new("preferences_unreadable"))
+        );
+        assert!(large.save_to(dir.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }

@@ -2,12 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui;
-use tockpaste_core::Vault;
+use tockpaste_core::{AccessMode, PasswordChange, Vault};
 use zeroize::Zeroizing;
 
-#[cfg(windows)]
-use super::PasswordEntry;
-use super::{Page, TockPaste};
+use super::{Dialog, Page, PasswordEntry, TockPaste};
 use crate::locale::Message;
 use crate::preferences::data_directory;
 #[cfg(windows)]
@@ -24,6 +22,7 @@ enum JobKind {
     Open(UnlockTarget),
     Create,
     Password,
+    ConfirmSession,
     #[cfg(windows)]
     EnableHello,
 }
@@ -43,14 +42,41 @@ pub(super) struct Job {
 
 struct JobResult {
     vault: Vault,
+    #[cfg(windows)]
     warning: Option<Message>,
+    rotation: Option<Rotation>,
+}
+
+struct Rotation {
+    change: PasswordChange,
+    #[cfg(windows)]
+    enrollment: Option<Enrollment>,
+}
+
+impl Rotation {
+    fn commit(self, vault: &mut Vault) -> Result<Option<Message>, Message> {
+        #[cfg(windows)]
+        let previous = vault.key_version();
+        vault.apply_password_change(self.change)?;
+        #[cfg(windows)]
+        {
+            if let Some(enrollment) = self.enrollment {
+                enrollment.commit();
+            }
+            Ok(system_unlock::forget(vault.path(), previous).err())
+        }
+        #[cfg(not(windows))]
+        Ok(None)
+    }
 }
 
 impl From<Vault> for JobResult {
     fn from(vault: Vault) -> Self {
         Self {
             vault,
+            #[cfg(windows)]
             warning: None,
+            rotation: None,
         }
     }
 }
@@ -138,21 +164,66 @@ impl TockPaste {
         }
     }
 
-    fn apply_job_result(&mut self, kind: JobKind, JobResult { vault, warning }: JobResult) {
+    fn apply_job_result(&mut self, kind: JobKind, result: JobResult) {
+        let JobResult {
+            vault, rotation, ..
+        } = result;
         match kind {
             JobKind::Open(UnlockTarget::Quick) => self.accept_quick_vault(vault),
+            JobKind::ConfirmSession => {
+                // Only commit on the UI thread, while the requesting dialog is still active.
+                if !matches!(self.dialog, Some(Dialog::ConfirmSession(_))) {
+                    return;
+                }
+                let Some(current) = self.vault.as_mut().filter(|v| {
+                    v.access_mode() == AccessMode::EveryRequest && v.same_snapshot(&vault)
+                }) else {
+                    self.job_error(kind, Message::new("storage_changed"));
+                    return;
+                };
+                match current.set_access_mode(AccessMode::Session) {
+                    Ok(()) => {
+                        self.dialog = None;
+                        self.dialog_error = None;
+                    }
+                    Err(error) => self.job_error(kind, error.into()),
+                }
+            }
             JobKind::Open(UnlockTarget::Dialog) | JobKind::Create => {
                 self.replace_vault(vault);
                 self.flash = None;
                 self.query.clear();
                 self.selected = 0;
                 self.page = Page::Entries;
-                self.preferences.last_file = self.path.clone();
-                self.save_preferences();
+                if self.preferences.last_file != self.path {
+                    self.preferences.last_file = self.path.clone();
+                    self.save_preferences();
+                }
             }
             JobKind::Password => {
-                self.replace_vault(vault);
-                self.flash = Some(match warning {
+                // Lock and commit run on the same thread. A detached worker can
+                // only prepare a change, never publish it after cancellation.
+                if !matches!(self.dialog, Some(Dialog::Password { .. })) {
+                    return;
+                }
+                let Some(current) = self.vault.as_mut().filter(|v| v.same_snapshot(&vault)) else {
+                    self.job_error(kind, Message::new("storage_changed"));
+                    return;
+                };
+                let Some(rotation) = rotation else {
+                    self.job_error(kind, Message::new("job_interrupted"));
+                    return;
+                };
+                let warning = match rotation.commit(current) {
+                    Ok(warning) => warning,
+                    Err(error) => {
+                        self.job_error(kind, error);
+                        return;
+                    }
+                };
+                self.dialog = None;
+                self.dialog_error = None;
+                self.password_notice = Some(match warning {
                     Some(warning) => (
                         Message::new("password_changed_warning").with_detail(warning),
                         true,
@@ -164,7 +235,7 @@ impl TockPaste {
             JobKind::EnableHello => {
                 self.dialog = None;
                 self.dialog_error = None;
-                self.flash = Some(match warning {
+                self.flash = Some(match result.warning {
                     Some(warning) => (
                         Message::new("hello_enabled_warning").with_detail(warning),
                         true,
@@ -184,6 +255,13 @@ impl TockPaste {
     }
 
     pub(super) fn cancel_job(&mut self) {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| job.kind == JobKind::Password)
+        {
+            self.password_notice = Some((Message::new("password_change_cancelled"), false));
+        }
         #[cfg(windows)]
         if let Some(ceremony) = self.job.as_ref().and_then(|job| job.ceremony.as_ref()) {
             ceremony.cancel();
@@ -225,16 +303,11 @@ impl TockPaste {
         if self.busy() {
             return;
         }
-        let (window, ceremony) = match Ceremony::new(self.locale()).and_then(|ceremony| {
-            let window = window.ok_or(Message::new("hello_window_unavailable"))?;
-            Ok((window, ceremony))
-        }) {
-            Ok(ceremony) => ceremony,
-            Err(error) => {
-                self.job_error(kind, error);
-                return;
-            }
+        let Some(window) = window else {
+            self.job_error(kind, Message::new("hello_window_unavailable"));
+            return;
         };
+        let ceremony = Ceremony::new(self.locale());
         let worker_ceremony = ceremony.clone();
         self.start_job(ctx, kind, move || run(window, &worker_ceremony));
         if let Some(job) = self.job.as_mut() {
@@ -290,7 +363,11 @@ impl TockPaste {
                 let vault = Vault::open(&path, &password, locks)?;
                 drop(password);
                 let warning = Enrollment::enable(&vault, window, ceremony)?;
-                Ok(JobResult { vault, warning })
+                Ok(JobResult {
+                    vault,
+                    warning,
+                    rotation: None,
+                })
             },
         );
     }
@@ -306,6 +383,29 @@ impl TockPaste {
                 Err(error) => (error, true),
             },
         );
+    }
+
+    pub fn toggle_per_code(&mut self) {
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        if vault.access_mode() == AccessMode::EveryRequest {
+            self.set_dialog(Dialog::ConfirmSession(PasswordEntry::default()));
+        } else {
+            match vault.set_access_mode(AccessMode::EveryRequest) {
+                Ok(()) => self.close_quick(),
+                Err(error) => self.flash = Some((error.into(), true)),
+            }
+        }
+    }
+
+    pub fn confirm_session(&mut self, ctx: &egui::Context, password: Zeroizing<String>) {
+        let Some(vault) = &self.vault else { return };
+        let path = vault.path().to_owned();
+        self.dialog_error = None;
+        self.start_job(ctx, JobKind::ConfirmSession, move || {
+            Ok(Vault::open(&path, &password, vault_lock_directory()?)?)
+        });
     }
 
     pub fn unlock(&mut self, ctx: &egui::Context, password: Zeroizing<String>) {
@@ -359,6 +459,7 @@ impl TockPaste {
         let Some(path) = self.path.clone() else {
             return;
         };
+        self.password_notice = None;
         self.dialog_error = None;
         #[cfg(windows)]
         if keep_hello {
@@ -368,34 +469,41 @@ impl TockPaste {
                 .or_else(|| self.root_frame.handle());
             self.start_hello_job(ctx, JobKind::Password, window, move |window, ceremony| {
                 let locks = vault_lock_directory()?;
-                let mut vault = Vault::open(&path, &current, locks)?;
+                let vault = Vault::open(&path, &current, locks)?;
                 drop(current);
-                let previous = vault.key_version();
                 let change = Vault::prepare_password_change(&new)?;
                 drop(new);
                 let enrollment = Enrollment::stage(vault.path(), window, ceremony, |key| {
                     change.seal_local_key(key)
                 })?;
                 ceremony.check()?;
-                vault.apply_password_change(change)?;
-                enrollment.commit();
-                let warning = system_unlock::forget(vault.path(), previous).err();
-                Ok(JobResult { vault, warning })
+                Ok(JobResult {
+                    vault,
+                    warning: None,
+                    rotation: Some(Rotation {
+                        change,
+                        enrollment: Some(enrollment),
+                    }),
+                })
             });
             return;
         }
         #[cfg(not(windows))]
         let _ = keep_hello;
         self.start_job(ctx, JobKind::Password, move || {
-            let mut vault = Vault::open(&path, &current, vault_lock_directory()?)?;
-            #[cfg(windows)]
-            let previous = vault.key_version();
-            vault.change_password(&new)?;
-            #[cfg(windows)]
-            let warning = system_unlock::forget(vault.path(), previous).err();
-            #[cfg(not(windows))]
-            let warning = None;
-            Ok(JobResult { vault, warning })
+            let vault = Vault::open(&path, &current, vault_lock_directory()?)?;
+            drop(current);
+            let change = Vault::prepare_password_change(&new)?;
+            Ok(JobResult {
+                vault,
+                #[cfg(windows)]
+                warning: None,
+                rotation: Some(Rotation {
+                    change,
+                    #[cfg(windows)]
+                    enrollment: None,
+                }),
+            })
         });
     }
 }
@@ -485,6 +593,114 @@ mod tests {
         let quick = app.quick.as_ref().unwrap();
         assert_eq!(quick.error, Some(Message::new("job_interrupted")));
         assert!(quick.focus_field);
+    }
+
+    #[test]
+    fn lock_discards_prepared_rotation_and_preserves_a_committed_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.tockpaste");
+        let locks = dir.path().join("locks");
+        let vault = Vault::create(&path, "original", locks.clone()).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = app_with_panel(&ctx);
+        app.vault = Some(vault);
+        for cancel in [true, false] {
+            app.set_dialog(Dialog::Password {
+                current: PasswordEntry::default(),
+                new: PasswordEntry::default(),
+                repeat: PasswordEntry::default(),
+                keep_hello: false,
+            });
+            let sender = pending_job(&mut app, JobKind::Password);
+            let mut result =
+                JobResult::from(Vault::open(&path, "original", locks.clone()).unwrap());
+            result.rotation = Some(Rotation {
+                change: Vault::prepare_password_change("replacement").unwrap(),
+                #[cfg(windows)]
+                enrollment: None,
+            });
+            assert!(sender.send(Ok(result)).is_ok());
+            if cancel {
+                app.lock();
+                app.finish_job(&ctx);
+                assert!(app.vault.is_none() && !app.busy());
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                assert_eq!(
+                    app.password_notice,
+                    Some((Message::new("password_change_cancelled"), false))
+                );
+                app.vault = Some(Vault::open(&path, "original", locks.clone()).unwrap());
+            } else {
+                app.finish_job(&ctx);
+                app.lock();
+                assert!(app.vault.is_none());
+                assert_eq!(
+                    app.password_notice,
+                    Some((Message::new("password_changed"), false))
+                );
+                assert!(Vault::open(&path, "replacement", locks.clone()).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn session_mode_requires_confirmation_for_the_current_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.tockpaste");
+        let locks = dir.path().join("locks");
+        let mut vault = Vault::create(&path, "test password", locks.clone()).unwrap();
+        vault.set_access_mode(AccessMode::EveryRequest).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = app_with_panel(&ctx);
+        app.path = Some(vault.path().into());
+        app.vault = Some(vault);
+        let original = std::fs::read(&path).unwrap();
+        app.toggle_per_code();
+        assert!(app.quick.is_none());
+        assert!(matches!(app.dialog, Some(Dialog::ConfirmSession(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let verified = Vault::open(&path, "test password", locks.clone()).unwrap();
+        app.dialog = None;
+        app.apply_job_result(JobKind::ConfirmSession, verified.into());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        app.toggle_per_code();
+        let mut changed = Vault::open(&path, "test password", locks.clone()).unwrap();
+        changed.replace_records(vec![]).unwrap();
+        let updated = std::fs::read(&path).unwrap();
+        app.apply_job_result(JobKind::ConfirmSession, changed.into());
+        assert_eq!(app.dialog_error, Some(Message::new("storage_changed")));
+        assert_eq!(std::fs::read(&path).unwrap(), updated);
+        assert!(app.vault.as_ref().unwrap().access_mode() == AccessMode::EveryRequest);
+
+        app.vault = Some(Vault::open(&path, "test password", locks.clone()).unwrap());
+        app.toggle_per_code();
+        for password in ["wrong password", "test password"] {
+            app.confirm_session(&ctx, Zeroizing::new(password.into()));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while app.busy() {
+                assert!(std::time::Instant::now() < deadline);
+                app.finish_job(&ctx);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if password == "wrong password" {
+                assert_eq!(
+                    app.dialog_error,
+                    Some(Message::new("storage_authentication"))
+                );
+                assert!(matches!(app.dialog, Some(Dialog::ConfirmSession(_))));
+                assert_eq!(std::fs::read(&path).unwrap(), updated);
+            }
+        }
+        assert!(app.dialog.is_none() && app.dialog_error.is_none());
+        assert!(
+            Vault::open(&path, "test password", locks)
+                .unwrap()
+                .access_mode()
+                == AccessMode::Session
+        );
     }
 
     #[test]

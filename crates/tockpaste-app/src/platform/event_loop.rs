@@ -73,6 +73,29 @@ impl UiContext {
 
 type Waiting = Rc<RefCell<Option<(Platform, Vec<Command>)>>>;
 
+thread_local! {
+    // eframe 0.34 repaints hidden roots from new_events without installing
+    // its window-creation context. Only deferred children can start there.
+    static DIRECT_REPAINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn direct_repaint() -> bool {
+    DIRECT_REPAINT.get()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_background_reachable(menu_visible: bool, shortcut_registered: bool) -> bool {
+    menu_visible || shortcut_registered
+}
+
+#[test]
+fn background_login_needs_a_way_to_activate_the_mac_app() {
+    assert!(!mac_background_reachable(false, false));
+    assert!(mac_background_reachable(true, false));
+    assert!(mac_background_reachable(false, true));
+    assert!(mac_background_reachable(true, true));
+}
+
 pub fn run_native(
     mut options: NativeOptions,
     preferences: Preferences,
@@ -94,11 +117,21 @@ pub fn run_native(
         ctx: Arc::default(),
         proxy: Some(event_loop.create_proxy()),
     };
-    let waiting = background.then(|| {
+    let waiting = if background {
         let locale = Locale::from_code(&preferences.language);
         let platform = Platform::new(&wake, &preferences, locale);
-        Rc::new(RefCell::new(Some((platform, Vec::new()))))
-    });
+        // An accessory app cannot rely on its Dock icon to leave the waiting state.
+        #[cfg(target_os = "macos")]
+        if !mac_background_reachable(
+            platform.can_run_in_background(),
+            platform.hotkey_error().is_none(),
+        ) {
+            return Ok(());
+        }
+        Some(Rc::new(RefCell::new(Some((platform, Vec::new())))))
+    } else {
+        None
+    };
     let startup = waiting.clone();
     let app = eframe::create_native(
         "TockPaste",
@@ -126,7 +159,9 @@ struct WaitForRepaint<'a> {
 
 impl ApplicationHandler<UserEvent> for WaitForRepaint<'_> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        let previous = DIRECT_REPAINT.replace(true);
         self.app.new_events(event_loop, cause);
+        DIRECT_REPAINT.set(previous);
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {

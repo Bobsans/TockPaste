@@ -1,9 +1,10 @@
 use std::borrow::Cow;
 
-use tockpaste_core::{Parameters, Record};
+use tockpaste_core::{Parameters, Record, StorageError};
 use zeroize::Zeroizing;
 
 use crate::locale::Message;
+use crate::otp_index::OtpIndex;
 use crate::qr_import::QrImport;
 use crate::views::RecordFilter;
 
@@ -81,14 +82,18 @@ pub enum ImportSource {
     Qr,
 }
 
-fn merge_import<'a>(existing: &'a [Record], imported: &[Record]) -> Cow<'a, [Record]> {
+fn merge_import<'a>(
+    existing: &'a [Record],
+    imported: &[Record],
+) -> Result<Cow<'a, [Record]>, StorageError> {
     let mut records = Cow::Borrowed(existing);
+    let mut index = OtpIndex::default();
     for record in imported {
-        if !records.iter().any(|other| other.same_otp(record)) {
+        if index.should_append(&records, record)? {
             records.to_mut().push(record.clone());
         }
     }
-    records
+    Ok(records)
 }
 
 impl TockPaste {
@@ -128,7 +133,7 @@ impl TockPaste {
     pub fn save_import(&mut self, imported: &[Record]) -> Result<(), Message> {
         let vault = self.vault.as_mut().ok_or(Message::new("unlock_first"))?;
         let first = vault.records().len();
-        let records = merge_import(vault.records(), imported);
+        let records = merge_import(vault.records(), imported)?;
         let added = records.len() - first;
         if let Cow::Owned(records) = records {
             vault.replace_records(records)?;
@@ -198,8 +203,8 @@ mod tests {
     #[test]
     fn duplicate_only_import_borrows_the_original_records() {
         let existing = [record("alice", "Original")];
-        assert!(matches!(merge_import(&existing, &[]), Cow::Borrowed(_)));
-        let merged = merge_import(&existing, &[record("alice", "Renamed")]);
+        assert!(matches!(merge_import(&existing, &[]), Ok(Cow::Borrowed(_))));
+        let merged = merge_import(&existing, &[record("alice", "Renamed")]).unwrap();
         assert!(matches!(merged, Cow::Borrowed(_)));
         assert_eq!(merged[0].title(), "Original");
     }
@@ -213,8 +218,32 @@ mod tests {
             record("bob", "Second"),
             record("carol", "Last"),
         ];
-        let merged = merge_import(&existing, &imported);
+        let merged = merge_import(&existing, &imported).unwrap();
         let titles: Vec<_> = merged.iter().map(Record::title).collect();
         assert_eq!(titles, ["Original", "First", "Last"]);
+    }
+
+    #[test]
+    fn import_keeps_different_secrets_and_checks_capacity_after_duplicates() {
+        let original = record("alice", "first");
+        let other = Record::from_base32(
+            "Example",
+            "alice",
+            "second",
+            "AAAAAAAAAAAAAAAA",
+            Parameters::default(),
+        )
+        .unwrap();
+        let imported = [original.clone(), other.clone(), original.clone()];
+        assert_eq!(merge_import(&[], &imported).unwrap().len(), 2);
+        let full = vec![original.clone(); tockpaste_core::MAX_RECORDS];
+        assert!(matches!(
+            merge_import(&full, &[original]),
+            Ok(Cow::Borrowed(_))
+        ));
+        assert!(matches!(
+            merge_import(&full, &[other]),
+            Err(StorageError::TooLarge)
+        ));
     }
 }

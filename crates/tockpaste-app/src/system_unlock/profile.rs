@@ -19,7 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::locale::Message;
 
-use super::{Ceremony, FAILED, IO_ERROR, OUTDATED, UNAVAILABLE};
+use super::{Availability, Ceremony, FAILED, IO_ERROR, OUTDATED, UNAVAILABLE};
 
 type Consent = IAsyncOperation<UserConsentVerificationResult>;
 pub(super) type ActiveConsent = Mutex<Option<Consent>>;
@@ -41,17 +41,19 @@ impl Drop for Runtime {
     }
 }
 
-pub(super) fn available() -> bool {
-    std::thread::Builder::new()
-        .spawn(|| {
-            let Ok(_runtime) = Runtime::new() else {
-                return false;
-            };
-            UserConsentVerifier::CheckAvailabilityAsync()
-                .and_then(|check| check.join())
-                .is_ok_and(|status| status == UserConsentVerifierAvailability::Available)
-        })
-        .is_ok_and(|worker| worker.join().unwrap_or(false))
+pub(super) fn availability() -> Availability {
+    let Ok(_runtime) = Runtime::new() else {
+        return Availability::Failed;
+    };
+    match UserConsentVerifier::CheckAvailabilityAsync().and_then(|check| check.join()) {
+        Ok(UserConsentVerifierAvailability::Available) => Availability::Available,
+        Ok(UserConsentVerifierAvailability::NotConfiguredForUser) => Availability::NotConfigured,
+        Ok(
+            UserConsentVerifierAvailability::DeviceNotPresent
+            | UserConsentVerifierAvailability::DisabledByPolicy,
+        ) => Availability::Unavailable,
+        _ => Availability::Failed,
+    }
 }
 
 pub(super) fn confirm(window: isize, ceremony: &Ceremony) -> Result<(), Message> {

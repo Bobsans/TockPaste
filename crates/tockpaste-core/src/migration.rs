@@ -1,6 +1,7 @@
 use data_encoding::{BASE64, BASE64_NOPAD, BASE64URL, BASE64URL_NOPAD};
 use percent_encoding::percent_decode_str;
 use prost::Message;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -18,6 +19,8 @@ pub struct MigrationBatch {
     pub id: i32,
     pub index: usize,
     pub size: usize,
+    /// Compare repeated parts before merging. Never persist or log this value.
+    pub fingerprint: Zeroizing<[u8; 32]>,
     pub records: Vec<Record>,
     pub skipped: Vec<SkippedEntry>,
 }
@@ -117,6 +120,7 @@ pub fn parse_google_export(uri: &str) -> Result<MigrationBatch, MigrationError> 
         id: payload.batch_id,
         index: payload.batch_index as usize,
         size: size as usize,
+        fingerprint: Zeroizing::new(Sha256::digest(bytes.as_slice()).into()),
         records: Vec::new(),
         skipped: Vec::new(),
     };

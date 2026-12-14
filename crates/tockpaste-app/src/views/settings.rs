@@ -312,22 +312,54 @@ impl TockPaste {
         {
             use crate::platform::autostart;
             let label = locale.text("autostart");
+            let mut requested = None;
+            #[cfg(target_os = "linux")]
+            let confirming = self.autostart_replacement.is_some();
+            #[cfg(not(target_os = "linux"))]
+            let confirming = false;
             setting_row(ui, ActionIcon::Power, label, |ui| {
                 let state = *self
                     .autostart
                     .get_or_insert_with(|| autostart::enabled().map_err(|_| ()));
                 let mut enabled = state.unwrap_or(false);
-                let toggle = switch(ui, &mut enabled, state.is_ok(), label);
+                let toggle = switch(ui, &mut enabled, state.is_ok() && !confirming, label);
                 if state.is_err() {
                     toggle.on_disabled_hover_text(locale.text("autostart_error"));
                 } else if toggle.changed() {
-                    if autostart::set(enabled).is_ok() {
-                        self.autostart = Some(Ok(enabled));
-                    } else {
+                    requested = Some(enabled);
+                }
+            });
+            #[cfg(target_os = "linux")]
+            if confirming {
+                ui.label(locale.text("autostart_replace_hint"));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(locale.text("cancel")).clicked() {
+                        self.autostart_replacement = None;
+                    }
+                    if ui.button(locale.text("autostart_replace")).clicked() {
+                        requested = Some(true);
+                    }
+                });
+            }
+            if let Some(enabled) = requested {
+                #[cfg(target_os = "linux")]
+                let result = autostart::set(enabled, self.autostart_replacement.take().as_deref())
+                    .map(|replacement| {
+                        self.autostart_replacement = replacement;
+                        self.autostart_replacement.is_none()
+                    });
+                #[cfg(not(target_os = "linux"))]
+                let result = autostart::set(enabled).map(|()| true);
+                match result {
+                    Ok(true) => self.autostart = Some(Ok(enabled)),
+                    Ok(false) => {}
+                    Err(_) => {
+                        self.autostart = None;
                         self.flash = Some((crate::locale::Message::new("autostart_error"), true));
                     }
                 }
-            });
+                ui.ctx().request_repaint();
+            }
             let label = locale.text("show_tray_icon");
             setting_row(ui, ActionIcon::Window, label, |ui| {
                 let mut visible = self.preferences.show_tray_icon;
@@ -397,18 +429,8 @@ impl TockPaste {
                     "access_session"
                 }));
             });
-            let mode = if every {
-                AccessMode::EveryRequest
-            } else {
-                AccessMode::Session
-            };
-            if mode != old
-                && let Some(vault) = self.vault.as_mut()
-            {
-                match vault.set_access_mode(mode) {
-                    Ok(()) => self.close_quick(),
-                    Err(error) => self.flash = Some((error.into(), true)),
-                }
+            if every != (old == AccessMode::EveryRequest) {
+                self.toggle_per_code();
             }
             setting_row(
                 ui,
@@ -448,7 +470,9 @@ impl TockPaste {
                 .as_deref()
                 .and_then(|path| system_unlock::Binding::load(path).ok().flatten())
                 .is_some_and(|binding| binding.needs_upgrade());
-        let available = system_unlock::available();
+        use system_unlock::Availability;
+        let status = self.hello_availability.poll(ui.ctx());
+        let available = status == Some(Availability::Available);
         setting_row(ui, ActionIcon::Hello, "Windows Hello", |ui| {
             let can_change = !self.busy() && (configured || available);
             if switch(ui, &mut enabled, can_change, locale.text("hello_unlock"))
@@ -461,8 +485,18 @@ impl TockPaste {
                     self.disable_hello();
                 }
             }
-            if !available {
-                let hint = locale.text("hello_windows_settings");
+            if status.is_none() {
+                super::busy_spinner(ui);
+            } else if !available {
+                if ui.small_button(locale.text("retry")).clicked() {
+                    self.hello_availability.invalidate();
+                    ui.ctx().request_repaint();
+                }
+                let hint = locale.text(match status {
+                    Some(Availability::NotConfigured) => "hello_windows_settings",
+                    Some(Availability::Unavailable) => "hello_unavailable",
+                    _ => "hello_check_failed",
+                });
                 ui.add(egui::Label::new(RichText::new(hint).weak().size(12.5)).truncate())
                     .on_hover_text(hint);
             } else if legacy
@@ -484,6 +518,11 @@ impl TockPaste {
             ActionIcon::Keyboard,
             locale.text("quick_access"),
             |ui| {
+                #[cfg(target_os = "linux")]
+                if self.platform.hotkey_pending() {
+                    super::busy_spinner(ui);
+                    return;
+                }
                 #[cfg(target_os = "linux")]
                 let unassigned = self.platform.needs_shortcut();
                 #[cfg(not(target_os = "linux"))]
@@ -559,8 +598,8 @@ mod tests {
             if !system_fonts {
                 ctx.set_fonts(crate::views::icons::bundled_fonts(locale.code()));
             }
-            let frame = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let frame = ctx.run_ui(Default::default(), |root_ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     ui.set_width(420.0);
                     setting_row(ui, ActionIcon::Language, locale.text("language"), |ui| {
                         let option = Item::option(locale.code(), locale.name(), true);
@@ -585,7 +624,7 @@ mod tests {
         let locale = Locale::from_code("ru");
         let mut selected = Palette::Sand;
         let mut render = |events| {
-            let frame = ctx.run(
+            let frame = ctx.run_ui(
                 egui::RawInput {
                     events,
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -594,8 +633,8 @@ mod tests {
                     )),
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         setting_row(ui, ActionIcon::Image, locale.text("palette"), |ui| {
                             palette_picker(ui, locale, &mut selected);
                         });
@@ -643,13 +682,13 @@ mod tests {
         let mut value = 0;
         let mut render = |events| {
             let mut bounds = egui::Rect::NOTHING;
-            let frame = ctx.run(
+            let frame = ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         setting_row(ui, ActionIcon::Layers, "Transparency", |ui| {
                             bounds = transparency_control(ui, &mut value).rect;
                         });

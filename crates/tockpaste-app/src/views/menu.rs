@@ -326,13 +326,13 @@ mod tests {
         let render = |events| {
             let mut trigger = Pos2::ZERO;
             let mut action = None;
-            let output = ctx.run(
+            let output = ctx.run_ui(
                 RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         let button = ui.button("Actions");
                         trigger = button.rect.center();
                         action = popup(ui, &button, &items, RectAlign::BOTTOM_START, 202.0);

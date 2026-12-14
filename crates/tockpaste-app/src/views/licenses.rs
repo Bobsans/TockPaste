@@ -195,11 +195,19 @@ mod tests {
                 .any(|text| text.contains("Daniel Beer"))
         );
         assert!(
-            matches("encoding_rs")[0]
+            matches("dpi v")[0]
                 .2
                 .iter()
-                .any(|text| text.contains("WHATWG"))
+                .any(|text| text.contains("rust-lang/libm"))
         );
+        #[cfg(target_os = "linux")]
+        assert!(
+            matches("unicode-ident")[0]
+                .2
+                .iter()
+                .any(|text| text.contains("UNICODE LICENSE V3"))
+        );
+        assert_eq!(matches("quircs")[0].1, "MIT");
         assert_eq!(matches("option-ext").is_empty(), cfg!(windows));
         assert!(matches("no-such-component").is_empty());
         for component in matches("") {
@@ -234,10 +242,10 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let output = ctx.run(input, |ctx| {
+            let output = ctx.run_ui(input, |root_ui| {
                 egui::CentralPanel::default()
-                    .frame(super::super::surface_for_about(ctx))
-                    .show(ctx, |ui| {
+                    .frame(super::super::surface_for_about(root_ui.ctx()))
+                    .show_inside(root_ui, |ui| {
                         super::super::about_content(ui, Locale::from_code("ru"), &mut state);
                     });
             });

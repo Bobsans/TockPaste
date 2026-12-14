@@ -42,7 +42,7 @@ def notices(package, roots):
     # Select Apache for alternatives. Preserve additional mandatory terms separately.
     if "Apache-2.0" in expression:
         license_id = "Apache-2.0"
-        texts.append(read(roots["ab_glyph"] / "LICENSE"))
+        texts.append(read(roots["serde"] / "LICENSE-APACHE"))
         extra = {
             "dpi": ("MIT", "LICENSE-LIBM-MIT"),
             "rqrr": ("ISC", "LICENSE-ISC"),

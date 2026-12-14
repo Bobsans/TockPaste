@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  dependencies:
+    name: Check dependency advisories and sources
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --version 0.20.2 --locked
+      - name: Check RustSec and registry sources
+        run: python3 -B tools/check-dependencies.py
+
   ci:
     name: Test and build ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
@@ -42,6 +54,10 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --locked --workspace --target ${{ matrix.target }}
+
+      - name: Test Store preparation and dependency policy
+        if: runner.os == 'Windows'
+        run: python -B -m unittest discover -s tools -p "test_*.py"
 
       - name: Build release executable
         run: cargo build-release --target ${{ matrix.target }}
@@ -123,7 +139,7 @@ jobs:
 
   release:
     name: Publish GitHub release
-    needs: ci
+    needs: [ci, dependencies]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
     runs-on: windows-2025
     concurrency: release-${{ github.ref }}

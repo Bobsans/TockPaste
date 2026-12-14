@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Flush the vault directory after atomic saves on Unix. Show a warning if the filesystem cannot confirm the update.
+- Improve recognition of blurred QR images and support older Budgie installations that use the GNOME settings daemon.
+- Update the desktop UI to eframe 0.34 and use its font renderer for the native Windows tray menu. Building from source now requires Rust 1.92 or newer.
+- Preserve readable settings when one value is incompatible. Back up damaged preferences before replacement and warn if settings cannot be saved.
+- Reject invalid TOTP records during deserialization and update the QR decoder.
+
 ## [1.0.0] — 2026-12-13
 
 This is the first stable release of TockPaste for Windows, Linux, and macOS. Existing vaults open with your current master password. No conversion or reimport is needed.

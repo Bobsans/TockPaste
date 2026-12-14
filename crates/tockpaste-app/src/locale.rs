@@ -297,6 +297,7 @@ impl From<StorageError> for Message {
             StorageError::Password => "storage_password",
             StorageError::Encryption => "storage_encryption",
             StorageError::Changed => "storage_changed",
+            StorageError::SyncUnconfirmed => "storage_sync_unconfirmed",
             StorageError::Exists => "storage_exists",
             StorageError::TooLarge => "storage_too_large",
             StorageError::InvalidRecord(error) => return error.into(),
@@ -371,7 +372,8 @@ mod tests {
         let catalogs = load_catalogs(None);
         let ctx = eframe::egui::Context::default();
         ctx.set_fonts(crate::views::icons::bundled_fonts("en"));
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.run_ui(Default::default(), |root_ui| {
+            let ctx = &root_ui.ctx().clone();
             ctx.fonts_mut(|fonts| {
                 let font = eframe::egui::FontId::default();
                 for (code, catalog) in &catalogs {

@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::record::StoredRecord;
 use crate::{Record, RecordError};
 
 const MAGIC: &[u8; 8] = b"TOCKPAST";
@@ -20,7 +21,7 @@ const NONCE_START: usize = SALT_START + 16;
 const HEADER_LEN: usize = NONCE_START + 12;
 const TAG_LEN: usize = 16;
 const MAX_FILE_LEN: usize = 16 * 1024 * 1024;
-const MAX_RECORDS: usize = 20_000;
+pub const MAX_RECORDS: usize = 20_000;
 const LOCAL_KEY_CONTEXT: &[u8] = b"TockPaste local unlock v1";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +45,8 @@ pub enum StorageError {
     Encryption,
     #[error("The vault file changed. Reopen it before saving")]
     Changed,
+    #[error("The file was written, but the filesystem did not confirm the directory update")]
+    SyncUnconfirmed,
     #[error("A file with that name already exists")]
     Exists,
     #[error("The file size or number of records exceeds the limit")]
@@ -53,8 +56,8 @@ pub enum StorageError {
 }
 
 #[derive(Deserialize)]
-struct Contents {
-    records: Vec<Record>,
+struct Contents<T = Record> {
+    records: Vec<T>,
     access: AccessMode,
 }
 
@@ -117,6 +120,13 @@ pub struct Vault {
     key: Zeroizing<[u8; 32]>,
     salt: [u8; 16],
     saved: Vec<u8>,
+    last_write: WriteStatus,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WriteStatus {
+    Complete,
+    SyncUnconfirmed,
 }
 
 impl Vault {
@@ -133,7 +143,7 @@ impl Vault {
             access: AccessMode::Session,
         };
         let saved = encrypt(&key, &salt, &contents.records, contents.access)?;
-        write_atomic(&path, &saved, None, &lock_directory)?;
+        let last_write = write_atomic(&path, &saved, None, &lock_directory)?;
         Ok(Self {
             path,
             lock_directory,
@@ -141,6 +151,7 @@ impl Vault {
             key,
             salt,
             saved,
+            last_write,
         })
     }
 
@@ -219,9 +230,7 @@ impl Vault {
                 )
                 .map_err(|_| StorageError::Authentication)?,
         );
-        let contents: Contents =
-            serde_json::from_slice(&plaintext).map_err(|_| StorageError::Format)?;
-        validate_records(&contents.records)?;
+        let contents = decode_contents(&plaintext)?;
         Ok(Self {
             path,
             lock_directory,
@@ -229,6 +238,7 @@ impl Vault {
             key,
             salt,
             saved,
+            last_write: WriteStatus::Complete,
         })
     }
 
@@ -248,11 +258,25 @@ impl Vault {
         self.contents.access
     }
 
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        self.path == other.path && self.saved == other.saved
+    }
+
+    pub fn sync_unconfirmed(&self) -> bool {
+        self.last_write == WriteStatus::SyncUnconfirmed
+    }
+
+    fn commit(&mut self, saved: Vec<u8>) -> Result<(), StorageError> {
+        self.last_write =
+            write_atomic(&self.path, &saved, Some(&self.saved), &self.lock_directory)?;
+        self.saved = saved;
+        Ok(())
+    }
+
     pub fn replace_records(&mut self, records: Vec<Record>) -> Result<(), StorageError> {
         validate_records(&records)?;
         let saved = encrypt(&self.key, &self.salt, &records, self.contents.access)?;
-        write_atomic(&self.path, &saved, Some(&self.saved), &self.lock_directory)?;
-        self.saved = saved;
+        self.commit(saved)?;
         self.contents.records = records;
         Ok(())
     }
@@ -260,8 +284,7 @@ impl Vault {
     pub fn set_access_mode(&mut self, access: AccessMode) -> Result<(), StorageError> {
         if access != self.contents.access {
             let saved = encrypt(&self.key, &self.salt, &self.contents.records, access)?;
-            write_atomic(&self.path, &saved, Some(&self.saved), &self.lock_directory)?;
-            self.saved = saved;
+            self.commit(saved)?;
             self.contents.access = access;
         }
         Ok(())
@@ -280,10 +303,9 @@ impl Vault {
     pub fn apply_password_change(&mut self, change: PasswordChange) -> Result<(), StorageError> {
         let PasswordChange { salt, key } = change;
         let saved = encrypt(&key, &salt, &self.contents.records, self.contents.access)?;
-        write_atomic(&self.path, &saved, Some(&self.saved), &self.lock_directory)?;
+        self.commit(saved)?;
         self.salt = salt;
         self.key = key;
-        self.saved = saved;
         Ok(())
     }
 
@@ -293,7 +315,10 @@ impl Vault {
         if bytes != self.saved {
             return Err(StorageError::Changed);
         }
-        write_atomic(&destination, &bytes, None, &self.lock_directory)
+        match write_atomic(&destination, &bytes, None, &self.lock_directory)? {
+            WriteStatus::Complete => Ok(()),
+            WriteStatus::SyncUnconfirmed => Err(StorageError::SyncUnconfirmed),
+        }
     }
 }
 
@@ -307,6 +332,23 @@ fn file_salt(header: &[u8]) -> Result<[u8; 16], StorageError> {
     Ok(header[SALT_START..NONCE_START]
         .try_into()
         .expect("fixed header"))
+}
+
+fn decode_contents(plaintext: &[u8]) -> Result<Contents, StorageError> {
+    // Keep malformed JSON distinct from a well-formed record with invalid fields.
+    let stored: Contents<StoredRecord> =
+        serde_json::from_slice(plaintext).map_err(|_| StorageError::Format)?;
+    if stored.records.len() > MAX_RECORDS {
+        return Err(StorageError::TooLarge);
+    }
+    Ok(Contents {
+        records: stored
+            .records
+            .into_iter()
+            .map(Record::try_from)
+            .collect::<Result<_, _>>()?,
+        access: stored.access,
+    })
 }
 
 fn validate_records(records: &[Record]) -> Result<(), StorageError> {
@@ -398,8 +440,10 @@ fn write_atomic(
     bytes: &[u8],
     expected: Option<&[u8]>,
     lock_directory: &Path,
-) -> Result<(), StorageError> {
+) -> Result<WriteStatus, StorageError> {
     let parent = path.parent().ok_or(StorageError::Format)?;
+    #[cfg(unix)]
+    let directory = File::open(parent)?;
     std::fs::create_dir_all(lock_directory)?;
     let lock = OpenOptions::new()
         .read(true)
@@ -407,24 +451,13 @@ fn write_atomic(
         .create(true)
         .truncate(false)
         .open(write_lock_path(lock_directory, path))?;
-    lock.try_lock().map_err(|error| {
-        let error = io::Error::from(error);
-        if error.kind() == io::ErrorKind::WouldBlock {
-            StorageError::Changed
-        } else {
-            error.into()
-        }
-    })?;
-    if let Some(expected) = expected
-        && read_file(path)? != expected
-    {
-        return Err(StorageError::Changed);
-    }
+    // Keep the profile lock for compatibility with earlier releases.
+    lock_exclusive(&lock)?;
     let mut temporary = NamedTempFile::new_in(parent)?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
-    if expected.is_some() {
-        temporary.persist(path).map_err(|error| error.error)?;
+    if let Some(expected) = expected {
+        replace_snapshot(path, expected, temporary)?;
     } else {
         temporary.persist_noclobber(path).map_err(|error| {
             if error.error.kind() == io::ErrorKind::AlreadyExists {
@@ -435,6 +468,82 @@ fn write_atomic(
         })?;
     }
     remove_empty_legacy_lock(path);
+    // sync_all on the temporary file covers the data, not the published name.
+    // A failed directory sync is a warning after commit: the new password and
+    // encrypted snapshot are already in effect and must not be rolled back.
+    #[cfg(unix)]
+    if directory.sync_all().is_err() {
+        return Ok(WriteStatus::SyncUnconfirmed);
+    }
+    Ok(WriteStatus::Complete)
+}
+
+fn lock_exclusive(file: &File) -> Result<(), StorageError> {
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => StorageError::Changed,
+        std::fs::TryLockError::Error(error) => StorageError::Io(error),
+    })
+}
+
+#[cfg(windows)]
+fn lock_destination(path: &Path) -> Result<File, StorageError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    // MoveFileExW cannot replace an open destination on all supported volumes.
+    // Create a sibling exclusively. Windows releases it even on process exit.
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".write-lock");
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .attributes(FILE_ATTRIBUTE_TEMPORARY)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(name)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists
+                || error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+            {
+                StorageError::Changed
+            } else {
+                StorageError::Io(error)
+            }
+        })
+}
+
+#[cfg(not(windows))]
+fn lock_destination(path: &Path) -> Result<File, StorageError> {
+    let file = File::open(path)?;
+    lock_exclusive(&file)?;
+    Ok(file)
+}
+
+fn replace_snapshot(
+    path: &Path,
+    expected: &[u8],
+    temporary: NamedTempFile,
+) -> Result<(), StorageError> {
+    // All profiles contend on the destination, not just their own lock directory.
+    // Read by name after locking: another writer might have replaced the old inode.
+    let _guard = lock_destination(path)?;
+    if read_file(path)? != expected {
+        return Err(StorageError::Changed);
+    }
+    let current = std::fs::symlink_metadata(path)?;
+    if !current.is_file() {
+        return Err(StorageError::Changed);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let locked = _guard.metadata()?;
+        if (locked.dev(), locked.ino()) != (current.dev(), current.ino()) {
+            return Err(StorageError::Changed);
+        }
+    }
+    temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -467,6 +576,97 @@ fn remove_empty_legacy_lock(path: &Path) {
 mod tests {
     use super::*;
     use crate::Parameters;
+
+    #[test]
+    fn invalid_record_and_malformed_file_keep_distinct_errors() {
+        let data = serde_json::json!({
+            "access":"Session", "records":[{
+                "service":"Example", "account":"Demo", "title":"", "secret":vec![0; 10],
+                "parameters":{"algorithm":"Sha1", "digits":6, "period":0}
+            }]
+        });
+        assert!(matches!(
+            decode_contents(&serde_json::to_vec(&data).unwrap()),
+            Err(StorageError::InvalidRecord(RecordError::Parameters))
+        ));
+        assert!(matches!(decode_contents(b"{}"), Err(StorageError::Format)));
+    }
+
+    #[test]
+    fn other_profiles_cannot_commit_while_the_destination_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.tockpaste");
+        let first = dir.path().join("profile-one");
+        let second = dir.path().join("profile-two");
+        write_atomic(&path, b"before", None, &first).unwrap();
+        let guard = lock_destination(&path).unwrap();
+        assert!(matches!(
+            write_atomic(&path, b"other", Some(b"before"), &second),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"before");
+        drop(guard);
+        write_atomic(&path, b"after", Some(b"before"), &second).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"after");
+        assert!(!dir.path().join("shared.tockpaste.write-lock").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn existing_write_lock_is_never_reused_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.tockpaste");
+        let sibling = dir.path().join("shared.tockpaste.write-lock");
+        std::fs::write(&sibling, b"unrelated").unwrap();
+        assert!(matches!(
+            lock_destination(&path),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(std::fs::read(sibling).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn external_change_during_staging_is_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.tockpaste");
+        std::fs::write(&path, b"before").unwrap();
+        let mut staged = NamedTempFile::new_in(dir.path()).unwrap();
+        staged.write_all(b"candidate").unwrap();
+        staged.as_file().sync_all().unwrap();
+        std::fs::write(&path, b"external").unwrap();
+        assert!(matches!(
+            replace_snapshot(&path, b"before", staged),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"external");
+    }
+
+    #[test]
+    fn concurrent_profiles_have_one_winner_for_a_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.tockpaste");
+        std::fs::write(&path, b"before").unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let write = |name: &str| {
+            barrier.wait();
+            write_atomic(
+                &path,
+                name.as_bytes(),
+                Some(b"before"),
+                &dir.path().join(name),
+            )
+        };
+        std::thread::scope(|scope| {
+            let a = scope.spawn(|| write("one"));
+            let b = scope.spawn(|| write("two"));
+            let winner = match (a.join().unwrap(), b.join().unwrap()) {
+                (Ok(WriteStatus::Complete), Err(StorageError::Changed)) => "one",
+                (Err(StorageError::Changed), Ok(WriteStatus::Complete)) => "two",
+                other => panic!("unexpected write outcomes: {other:?}"),
+            };
+            assert_eq!(std::fs::read_to_string(path.as_path()).unwrap(), winner);
+        });
+    }
 
     #[test]
     fn vault_round_trip_rotation_backup_and_corruption() {

@@ -70,6 +70,21 @@ pub struct QuickSession {
 }
 
 impl QuickSession {
+    fn main_index(&self, main: &[Record], index: usize) -> Option<usize> {
+        let Some(temporary) = &self.temporary else {
+            return (index < main.len()).then_some(index);
+        };
+        let copied = temporary.records().get(index)?;
+        // A per-request unlock may have read a newer order. Do not mark an
+        // arbitrary row if multiple records have the same OTP identity.
+        let mut matches = main
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.same_otp(copied));
+        let (position, _) = matches.next()?;
+        matches.next().is_none().then_some(position)
+    }
+
     pub fn vault<'a>(&'a self, main: Option<&'a Vault>) -> Option<&'a Vault> {
         self.temporary
             .as_ref()
@@ -135,8 +150,8 @@ impl Quick {
 
 #[cfg(not(windows))]
 pub(super) struct CopyToast {
-    error: Option<Message>,
-    frame: NativeFrame,
+    result: Result<Message, Message>,
+    shown: std::sync::Arc<std::sync::atomic::AtomicBool>,
     anchor: Option<egui::Pos2>,
     expires_at: Instant,
 }
@@ -250,14 +265,18 @@ impl TockPaste {
             }
             Duration::from_secs(3)
         } else {
-            self.copied = Some((index, Instant::now() + COPY_TOAST_DURATION));
+            self.copied = self.quick.as_ref().and_then(|quick| {
+                let main = self.vault.as_ref()?.records();
+                let position = quick.session.main_index(main, index)?;
+                Some((position, Instant::now() + COPY_TOAST_DURATION))
+            });
             self.close_quick();
             COPY_TOAST_DURATION
         };
         #[cfg(windows)]
         {
             self.copy_toast = None;
-            let visuals = &ctx.style().visuals;
+            let visuals = &ctx.global_style().visuals;
             let failed = result.is_err();
             let message = result.unwrap_or_else(|error| error);
             self.copy_toast = CopyToast::show(
@@ -272,14 +291,14 @@ impl TockPaste {
         #[cfg(not(windows))]
         {
             self.copy_toast = Some(CopyToast {
-                error: result.err(),
-                frame: NativeFrame::default(),
+                result,
+                shown: Default::default(),
                 // Capture the source viewport before returning to the root window.
                 #[cfg(target_os = "linux")]
                 anchor: Platform::copy_toast_anchor(ctx),
                 #[cfg(not(target_os = "linux"))]
                 anchor: ctx.input(|i| i.viewport().outer_rect.map(|r| r.center_bottom())),
-                expires_at: Instant::now() + duration,
+                expires_at: Instant::now() + duration.max(Duration::from_secs(3)),
             });
         }
         self.platform.repaint_main(ctx);
@@ -299,10 +318,10 @@ impl TockPaste {
         ctx.request_repaint_after(remaining);
         crate::views::show_copy_toast(
             ctx,
-            &mut toast.frame,
+            &toast.shown,
             toast.anchor,
             locale,
-            toast.error.as_ref(),
+            toast.result.as_ref(),
             self.preferences.transparency,
         );
     }
@@ -331,13 +350,28 @@ mod tests {
         );
         app.dialog = None;
         app.open_quick(&ctx);
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.run_ui(Default::default(), |root_ui| {
+            let ctx = &root_ui.ctx().clone();
             app.finish_copy(ctx, 1, Ok(Message::new("code_copied_persistent")));
         });
         assert!(app.flash.is_none());
         assert!(app.quick.is_none());
-        assert_eq!(app.copied.unwrap().0, 1);
-        assert!(app.copy_toast.as_ref().unwrap().error.is_none());
+        assert!(app.copied.is_none(), "no main vault to mark");
+        assert_eq!(
+            app.copy_toast.as_ref().unwrap().result,
+            Ok(Message::new("code_copied_persistent"))
+        );
+        let output = ctx.run_ui(Default::default(), |ui| app.render_copy_toast(ui.ctx()));
+        let label = app.locale().text("code_copied_persistent");
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == label))
+                .count(),
+            1
+        );
     }
 
     #[cfg(not(windows))]
@@ -355,14 +389,15 @@ mod tests {
         app.dialog = None;
         app.open_quick(&ctx);
         app.copied = Some((0, Instant::now() + COPY_TOAST_DURATION));
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.run_ui(Default::default(), |root_ui| {
+            let ctx = &root_ui.ctx().clone();
             app.finish_copy(ctx, 0, Err(Message::new("clipboard_unavailable")));
         });
         assert!(app.flash.is_none());
         assert!(app.copied.is_none());
         assert!(app.quick.as_ref().unwrap().error.is_none());
         let toast = app.copy_toast.as_mut().unwrap();
-        assert_eq!(toast.error, Some(Message::new("clipboard_unavailable")));
+        assert_eq!(toast.result, Err(Message::new("clipboard_unavailable")));
         toast.expires_at = Instant::now();
         app.render_copy_toast(&ctx);
         assert!(app.copy_toast.is_none());
@@ -415,6 +450,73 @@ mod tests {
         assert!(app.quick_vault().is_some());
         app.quit(&ctx);
         assert!(app.exiting && app.vault.is_none() && app.quick.is_none());
+    }
+
+    #[test]
+    fn copy_marker_tracks_the_main_snapshot_and_skips_ambiguous_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::create(
+            &dir.path().join("test.tockpaste"),
+            "test password",
+            dir.path().join("locks"),
+        )
+        .unwrap();
+        let record = |name| {
+            Record::from_base32(
+                "Example",
+                name,
+                "",
+                "AAAAAAAAAAAAAAAA",
+                Parameters::default(),
+            )
+            .unwrap()
+        };
+        let a = record("first");
+        let b = record("second");
+        let main = [a.clone(), b.clone()];
+        assert_eq!(QuickSession::default().main_index(&main, 1), Some(1));
+        vault.set_access_mode(AccessMode::EveryRequest).unwrap();
+        vault.replace_records(vec![b.clone(), a.clone()]).unwrap();
+        let session = QuickSession {
+            temporary: Some(vault),
+        };
+        assert_eq!(session.main_index(&main, 0), Some(1));
+        assert_eq!(session.main_index(&main, 1), Some(0));
+        assert_eq!(session.main_index(&[a], 0), None);
+        assert_eq!(session.main_index(&[b.clone(), b], 0), None);
+        assert_eq!(session.main_index(&main, 2), None);
+        #[cfg(not(windows))]
+        {
+            let ctx = egui::Context::default();
+            let mut app = TockPaste::new(
+                &ctx,
+                Preferences {
+                    hotkey: String::new(),
+                    show_tray_icon: false,
+                    ..Default::default()
+                },
+            );
+            let mut main_vault = Vault::create(
+                &dir.path().join("main.tockpaste"),
+                "test password",
+                dir.path().join("locks"),
+            )
+            .unwrap();
+            main_vault.replace_records(main.into()).unwrap();
+            app.vault = Some(main_vault);
+            app.quick = Some(Quick {
+                session,
+                ..Quick::default()
+            });
+            let _ = ctx.run_ui(Default::default(), |root_ui| {
+                let ctx = &root_ui.ctx().clone();
+                if app.quick.is_some() {
+                    app.finish_copy(ctx, 0, Ok(Message::new("code_copied_persistent")));
+                }
+            });
+            assert!(app.quick.is_none());
+            assert_eq!(app.copied.unwrap().0, 1);
+        }
     }
 
     #[test]

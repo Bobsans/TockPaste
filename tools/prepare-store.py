@@ -7,7 +7,9 @@ import re
 import shutil
 import struct
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,12 +20,82 @@ SCENES = ("01-vault", "02-quick", "03-import", "04-settings", "05-search")
 LOGO = "StoreLogo300x300.png"
 
 
+def scanlines(width, height, bits, interlaced):
+    # Each nonempty Adam7 pass has a filter byte on every row.
+    passes = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+              (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)] if interlaced else [(0, 0, 1, 1)]
+    for x, y, dx, dy in passes:
+        columns = len(range(x, width, dx))
+        if columns:
+            for _ in range(y, height, dy):
+                yield 1 + (columns * bits + 7) // 8
+
+
+def valid_png(data, size):
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    offset = 8
+    compressed = bytearray()
+    palette = in_data = ended_data = False
+    while offset + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + 8 + length
+        if end + 4 > len(data) or not kind.isalpha():
+            return False
+        chunk = memoryview(data)[offset + 4:end]
+        if zlib.crc32(chunk) != struct.unpack_from(">I", data, end)[0]:
+            return False
+        body = chunk[4:]
+        first = offset == 8
+        offset = end + 4
+        if first:
+            if kind != b"IHDR" or length != 13:
+                return False
+            width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", body)
+            depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+            if ((width, height) != size or not width or not height or depth not in depths.get(color, ())
+                    or compression or filtering or interlace > 1):
+                return False
+            bits = depth * {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+        elif kind == b"PLTE":
+            if (palette or in_data or color in (0, 4) or length % 3 or not 0 < length <= 768
+                    or color == 3 and length // 3 > 1 << depth):
+                return False
+            palette = True
+        elif kind == b"IDAT":
+            if ended_data or (color == 3 and not palette):
+                return False
+            in_data = True
+            compressed.extend(body)
+        elif kind == b"IEND":
+            if length or offset != len(data) or not compressed:
+                return False
+            rows = list(scanlines(width, height, bits, interlace))
+            expected = sum(rows)
+            decoder = zlib.decompressobj()
+            try:
+                pixels = decoder.decompress(compressed, expected + 1)
+            except zlib.error:
+                return False
+            if not decoder.eof or decoder.unused_data or len(pixels) != expected:
+                return False
+            start = 0
+            for row in rows:
+                if pixels[start] > 4:
+                    return False
+                start += row
+            return True
+        elif kind[0] < ord("a"):
+            return False  # Duplicate header or unknown critical chunk.
+        elif in_data:
+            ended_data = True
+    return False
+
+
 def check_png(path, size):
     with path.open("rb") as stream:
-        header = stream.read(24)
-    if (header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR"
-            or struct.unpack(">II", header[16:24]) != size
-            or path.stat().st_size > 50_000_000):
+        data = stream.read(50_000_001)
+    if len(data) > 50_000_000 or not valid_png(data, size):
         raise ValueError(f"Invalid PNG or unexpected dimensions at {path}")
 
 
@@ -59,8 +131,19 @@ def store_code(code):
     return "en-us" if code == "en" else code
 
 
+def import_destination(template):
+    folder = OUTPUT.parent / "TockPaste-import"
+    destination = folder / "listings.csv"
+    if (template.resolve(strict=True).is_relative_to(folder.resolve())
+            or destination.exists() and template.samefile(destination)):
+        raise ValueError("Keep the original export outside the import folder and separate from listings.csv")
+    return destination
+
+
 def make_import(template, locales):
     """Populate only matching rows of a real, blank Partner Center export."""
+    destination = import_destination(template)
+    folder = destination.parent
     with template.open(encoding="utf-8-sig", newline="") as stream:
         header, *rows = csv.reader(stream)
     # Partner Center appends a translation to the Type label in localized exports.
@@ -73,7 +156,6 @@ def make_import(template, locales):
     for row in rows:
         if any(value.strip() and value != initial.get(row[0]) for value in row[3:]):
             raise ValueError("Use an empty first-submission template to avoid replacing existing content")
-    folder = OUTPUT.parent / "TockPaste-import"
     codes = {store_code(code): code for code in locales}
     columns = header[4:] or list(codes)
     if len(columns) != len(codes) or set(columns) != set(codes):
@@ -118,8 +200,15 @@ def make_import(template, locales):
         (folder / code).mkdir(exist_ok=True)
         for scene in SCENES:
             shutil.copyfile(OUTPUT / "listings" / code / f"{scene}.png", folder / code / f"{scene}.png")
-    with (folder / "listings.csv").open("w", encoding="utf-8-sig", newline="") as stream:
-        csv.writer(stream).writerows(result)
+    # Replace the directory entry without truncating a linked file in place.
+    stream = NamedTemporaryFile("w", dir=folder, encoding="utf-8-sig", newline="", delete=False)
+    pending = Path(stream.name)
+    try:
+        with stream:
+            csv.writer(stream).writerows(result)
+        pending.replace(destination)
+    finally:
+        pending.unlink(missing_ok=True)
     print("Review before importing:", folder)
 
 
@@ -127,6 +216,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path, help="Blank Partner Center CSV export")
     args = parser.parse_args()
+    if args.template:
+        import_destination(args.template)
     locales = materials()
     shutil.copyfile(SOURCE / "README.md", OUTPUT / "README.md")
     shutil.copyfile(WINDOWS / "Assets/Square150x150Logo.scale-200.png", OUTPUT / LOGO)

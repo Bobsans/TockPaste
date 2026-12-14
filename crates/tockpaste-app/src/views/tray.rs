@@ -76,7 +76,8 @@ impl TockPaste {
         Some((builder, state.frame.is_shown()))
     }
 
-    pub fn paint_tray(&mut self, ctx: &egui::Context, _: egui::ViewportClass) -> bool {
+    pub fn paint_tray(&mut self, root_ui: &mut egui::Ui, _: egui::ViewportClass) -> bool {
+        let ctx = &root_ui.ctx().clone();
         let list = items(self.locale(), self.vault.is_some());
         let Some(state) = self.tray_menu.as_mut() else {
             return false;
@@ -112,10 +113,10 @@ impl TockPaste {
                 choice = list.get(selected).map(|item| item.value);
             }
         });
-        let paper = ctx.style().visuals.window_fill;
+        let paper = ctx.global_style().visuals.window_fill;
         egui::CentralPanel::default()
             .frame(Frame::new().fill(paper).inner_margin(menu::PAD))
-            .show(ctx, |ui| {
+            .show_inside(root_ui, |ui| {
                 let width = ui.available_width();
                 if let Some(clicked) = menu::rows(ui, &list, width, state.selected) {
                     choice = Some(clicked);

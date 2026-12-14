@@ -115,7 +115,22 @@ mod registration {
     };
 
     #[cfg(target_os = "linux")]
-    use super::super::linux::desktop::{APP_ID, escape_exec, write_changed};
+    use super::super::linux::desktop::{APP_ID, escape_exec};
+
+    #[cfg(target_os = "linux")]
+    const MANAGED: &str = "X-TockPaste-Managed=true\n";
+
+    #[cfg(target_os = "linux")]
+    fn desktop_entry(exe: &str) -> String {
+        entry_for_command(&escape_exec(exe))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn entry_for_command(command: &str) -> String {
+        format!(
+            "[Desktop Entry]\n{MANAGED}Type=Application\nName=TockPaste\nExec=\"{command}\" --background\nTerminal=false\nStartupNotify=false\n"
+        )
+    }
 
     #[cfg(target_os = "linux")]
     fn entry(base: &directories::BaseDirs, exe: &str) -> (PathBuf, String) {
@@ -123,13 +138,7 @@ mod registration {
             .config_dir()
             .join("autostart")
             .join(format!("{APP_ID}.desktop"));
-        let command = escape_exec(exe);
-        (
-            path,
-            format!(
-                "[Desktop Entry]\nType=Application\nName=TockPaste\nExec=\"{command}\" --background\nTerminal=false\nStartupNotify=false\n"
-            ),
-        )
+        (path, desktop_entry(exe))
     }
 
     #[cfg(target_os = "macos")]
@@ -178,6 +187,7 @@ mod registration {
         Ok(entry(&base, exe))
     }
 
+    #[cfg(target_os = "macos")]
     fn matches(path: &Path, expected: &str) -> io::Result<bool> {
         match fs::read_to_string(path) {
             Ok(content) => Ok(content == expected),
@@ -191,23 +201,215 @@ mod registration {
         matches(&path, &expected)
     }
 
-    pub fn set(enabled: bool) -> io::Result<()> {
-        let (path, contents) = current()?;
-        #[cfg(target_os = "linux")]
-        let config = path.parent().unwrap().parent().unwrap();
-        if enabled {
-            write_changed(&path, contents.as_bytes())?;
-            #[cfg(target_os = "linux")]
-            if let Err(error) = super::super::linux::login::configure(config, true) {
-                let _ = fs::remove_file(path);
+    #[cfg(target_os = "linux")]
+    fn snapshot(path: &Path) -> io::Result<Option<Vec<u8>>> {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() && meta.len() <= 64 * 1024 => fs::read(path).map(Some),
+            Ok(_) => Err(io::Error::other("Not a regular desktop entry")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_current(data: &[u8], expected: &str) -> bool {
+        data == expected.as_bytes() || data == expected.replacen(MANAGED, "", 1).as_bytes()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn matches(path: &Path, expected: &str) -> io::Result<bool> {
+        Ok(snapshot(path)?.is_some_and(|data| is_current(&data, expected)))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn managed(data: &[u8]) -> bool {
+        // A marker alone is insufficient: preserve edited keys and custom actions.
+        let Ok(text) = std::str::from_utf8(data) else {
+            return false;
+        };
+        let Some(command) = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Exec=\""))
+            .and_then(|line| line.strip_suffix("\" --background"))
+        else {
+            return false;
+        };
+        command.starts_with('/') && !command.contains('"') && text == entry_for_command(command)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn change_entry(path: &Path, before: Option<&[u8]>, after: Option<&[u8]>) -> io::Result<()> {
+        use std::io::Write;
+        let dir = path.parent().expect("autostart directory");
+        fs::create_dir_all(dir)?;
+        let pending = if let Some(data) = after {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            tmp.write_all(data)?;
+            if before.is_some() {
+                tmp.as_file()
+                    .set_permissions(fs::metadata(path)?.permissions())?;
+            }
+            Some(tmp)
+        } else {
+            None
+        };
+        if snapshot(path)?.as_deref() != before {
+            return Err(io::Error::other("Autostart entry changed"));
+        }
+        match pending {
+            Some(tmp) if before.is_none() => {
+                tmp.persist_noclobber(path)?;
+            }
+            Some(tmp) => {
+                tmp.persist(path)?;
+            }
+            None => fs::remove_file(path)?,
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn configure_xdg(
+        path: &Path,
+        contents: &str,
+        enabled: bool,
+        approved: Option<&[u8]>,
+        configure: impl FnOnce(bool) -> io::Result<()>,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let previous = snapshot(path)?;
+        if let Some(approved) = approved
+            && previous.as_deref() != Some(approved)
+        {
+            return Err(io::Error::other(
+                "Autostart entry changed during confirmation",
+            ));
+        }
+        let current = previous
+            .as_deref()
+            .is_some_and(|bytes| is_current(bytes, contents));
+        if !enabled {
+            if !current {
+                return Err(io::Error::other("Autostart entry is not ours"));
+            }
+            configure(false)?;
+            change_entry(path, previous.as_deref(), None)?;
+        } else if current {
+            configure(true)?;
+        } else {
+            if approved.is_none() && previous.as_deref().is_some_and(|bytes| !managed(bytes)) {
+                return Ok(previous);
+            }
+            change_entry(path, previous.as_deref(), Some(contents.as_bytes()))?;
+            if let Err(error) = configure(true) {
+                change_entry(path, Some(contents.as_bytes()), previous.as_deref())?;
                 return Err(error);
             }
+        }
+        Ok(None)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn set(enabled: bool, approved: Option<&[u8]>) -> io::Result<Option<Vec<u8>>> {
+        let (path, contents) = current()?;
+        let config = path.parent().unwrap().parent().unwrap();
+        configure_xdg(&path, &contents, enabled, approved, |enable| {
+            super::super::linux::login::configure(config, enable)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn set(enabled: bool) -> io::Result<()> {
+        let (path, contents) = current()?;
+        if enabled {
+            write_changed(&path, contents.as_bytes())?;
         } else if matches(&path, &contents)? {
-            #[cfg(target_os = "linux")]
-            super::super::linux::login::configure(config, false)?;
             fs::remove_file(path)?;
         }
         Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn custom_login_entry_requires_approval_of_the_exact_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("login.desktop");
+        let new = desktop_entry("/new/tockpaste");
+        let custom = format!("{}Hidden=true\n", desktop_entry("/old/tockpaste"));
+        fs::write(&path, &custom).unwrap();
+        let pending = configure_xdg(&path, &new, true, None, |_| panic!("unexpected hook"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), pending);
+        assert!(configure_xdg(&path, &new, false, None, |_| panic!("unexpected hook")).is_err());
+        fs::write(&path, "edited").unwrap();
+        assert!(
+            configure_xdg(&path, &new, true, Some(&pending), |_| panic!(
+                "unexpected hook"
+            ))
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "edited");
+        fs::write(&path, &custom).unwrap();
+        assert!(
+            configure_xdg(&path, &new, true, Some(&pending), |_| Ok(()))
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches(&path, &new).unwrap());
+        configure_xdg(&path, &new, false, None, |enabled| {
+            assert!(!enabled);
+            Ok(())
+        })
+        .unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn failed_labwc_setup_restores_only_the_entry_we_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("login.desktop");
+        let new = desktop_entry("/new/tockpaste");
+        let old = desktop_entry("/old/tockpaste");
+        let failed = |_| Err(io::Error::other("hook failed"));
+        assert!(configure_xdg(&path, &new, true, None, failed).is_err());
+        assert!(!path.exists());
+        fs::write(&path, &old).unwrap();
+        assert!(configure_xdg(&path, &new, true, None, failed).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert!(
+            configure_xdg(&path, &new, true, None, |_| Ok(()))
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches(&path, &new).unwrap());
+        assert!(configure_xdg(&path, &new, true, None, failed).is_err());
+        assert!(matches(&path, &new).unwrap());
+        fs::write(&path, "custom").unwrap();
+        assert!(configure_xdg(&path, &new, true, Some(b"custom"), failed).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "custom");
+        assert!(
+            configure_xdg(&path, &new, true, Some(b"custom"), |_| {
+                fs::write(&path, "changed concurrently")?;
+                Err(io::Error::other("hook failed"))
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "changed concurrently");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn legacy_entry_stays_enabled_and_symlinks_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("login.desktop");
+        let entry = desktop_entry("/home/sample/My Apps/tockpaste");
+        fs::write(&path, entry.replacen(MANAGED, "", 1)).unwrap();
+        assert!(matches(&path, &entry).unwrap());
+        let link = dir.path().join("link.desktop");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(configure_xdg(&link, &entry, true, None, |_| panic!("unexpected hook")).is_err());
+        assert!(link.is_symlink());
     }
 
     #[test]
@@ -223,7 +425,7 @@ mod registration {
         #[cfg(target_os = "macos")]
         assert!(text.contains("100% &amp; co/tockpaste</string><string>--background"));
         assert!(!matches(&path, &text).unwrap());
-        write_changed(&path, text.as_bytes()).unwrap();
+        fs::write(&path, text.as_bytes()).unwrap();
         assert!(matches(&path, &text).unwrap());
         fs::remove_file(&path).unwrap();
         assert!(!matches(&path, &text).unwrap());

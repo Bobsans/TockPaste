@@ -6,7 +6,7 @@ Start here to build TockPaste, make a change, test it on a desktop, or publish a
 
 ## Setup
 
-Install [Rust](https://rustup.rs/) with Cargo and rustfmt. The [workspace manifest](../Cargo.toml) declares Rust 1.89 as the minimum and uses edition 2024. The [CI workflow](../.github/workflows/ci.yml) defines the build targets and packaging steps.
+Install [Rust](https://rustup.rs/) with Cargo and rustfmt. The [workspace manifest](../Cargo.toml) declares Rust 1.92 as the minimum and uses edition 2024. The [CI workflow](../.github/workflows/ci.yml) defines the build targets and packaging steps.
 
 - **Windows x64** uses `x86_64-pc-windows-msvc`. Install the MSVC C++ build tools and Windows SDK. The build script embeds the application icons from the Windows resource file.
 - **Linux x64** uses `x86_64-unknown-linux-gnu`. Install a C toolchain, `libclang`, and V4L2 headers for camera support. On Ubuntu, use `sudo apt install build-essential libclang-dev linux-libc-dev`. For X11 or XWayland windows, install `libxkbcommon-x11-0`. See [Linux desktop testing](#linux-desktop-testing) for the native Wayland case.
@@ -97,6 +97,15 @@ Read the [architecture](architecture.md) for platform boundaries, the [user guid
 
 Keep `Cargo.lock` under version control. After changing a manifest, run `cargo check --workspace` and review the lockfile diff. Use `--locked` for routine builds and tests. Inspect the dependency tree and enabled features before adding a new dependency.
 
+Run the same dependency check as CI before release:
+
+```sh
+cargo install cargo-deny --version 0.20.2 --locked
+python3 -B tools/check-dependencies.py
+```
+
+Vulnerability advisories, unsoundness notices, yanked versions and new maintenance notices block the release. The [dependency check](../tools/check-dependencies.py) prints each existing maintenance notice and matches the exact advisory ID, crate and version. The three remaining notices concern Linux D-Bus packages (`zbus_names`, `zvariant` and `zvariant_derive`). Use `cargo tree --target x86_64-unknown-linux-gnu -i zbus` to check the portal, tray and AT-SPI consumers together. A direct upgrade alone would leave zbus 5 in the graph. Recheck shortcuts, file dialogs, tray activation and accessibility when migrating. Use `--offline` only for local checks against an existing advisory database.
+
 Enable only the features the app uses. For changes to the GUI stack, compare release binary size, quick panel startup time, and memory use. Record new system requirements and check startup on a clean installation of the target OS.
 
 ```sh
@@ -110,7 +119,7 @@ The [license generator](../tools/collect-licenses.py) reads Cargo metadata for a
 
 ## Assets and translations
 
-Building, testing and packaging the app requires no Python installation. The optional Python maintenance scripts regenerate the checked-in license catalog and font subsets or prepare the public Store listing from existing screenshots.
+Local Cargo builds and Rust tests do not require Python. CI uses Python for dependency policy and Store preparation tests. The maintenance scripts also regenerate the checked-in license catalog and font subsets or prepare the public Store listing from existing screenshots.
 
 - **Text.** Use the [English catalog](../crates/tockpaste-app/locales/en.json) as the reference. Keep keys and named placeholders consistent across [built-in locales](../crates/tockpaste-app/locales). Check long labels, language switching, and fallback to English. See [custom translations](../README.md#languages) for external catalogs.
 - **Fonts.** When the Chinese, Japanese, or Korean text needs new glyphs, follow the source font instructions in [subset-fonts.py](../tools/subset-fonts.py). Place the three Noto Sans source fonts under `target/`, install Python’s `fonttools` package, and run `python tools/subset-fonts.py`. Check font coverage with `cargo test --locked -p tockpaste-app bundled_fonts_cover_every_builtin_translation`.
@@ -143,6 +152,18 @@ XDG_DATA_HOME="$(mktemp -d)" cargo run --locked -p tockpaste-app
 - **Interface.** Check both themes, palette updates, the minimum window size, and keyboard navigation. Test search, selection, reordering, and the quick panel while another app has focus.
 - **Windows.** Test shortcut capture, conflicts, tray visibility, second launch, Windows Hello with master password fallback, and session locking. Copy different text before the cleanup timer fires and verify that it survives. Run the interactive tray test from a desktop session with `cargo test --locked -p tockpaste-app native_tray_visibility_roundtrip -- --ignored`.
 - **macOS.** Open the packaged app on Apple Silicon. Check Control + Option + Y, shortcut reassignment, menu bar actions, Dock visibility, file dialogs, clipboard behavior, the camera permission prompt, and cancellation.
+
+Opt-in tests use real devices or an interactive desktop. Run each separately in an appropriate test session:
+
+```sh
+cargo test --locked -p tockpaste-app physical_camera_frame -- --ignored --nocapture
+cargo test --locked -p tockpaste-app interactive_hello_unlock -- --ignored --nocapture
+cargo test --locked -p tockpaste-app interactive_session_lock -- --ignored --nocapture
+```
+
+The camera test reads one frame in memory from index 0. Set `TOCKPASTE_CAMERA_INDEX` to test another device. The two Windows tests use temporary vaults. Confirm the system verification prompt for the first one. For the second, lock the workstation manually within three minutes. The test only observes the Windows notification.
+
+The Linux tests `budgie_session_integration` and `isolated_labwc_shortcut_and_login_roundtrip` modify desktop settings. Use a disposable session with a temporary XDG profile, its own D-Bus session and `GSETTINGS_BACKEND=keyfile`.
 
 ### Linux desktop testing
 
@@ -193,7 +214,7 @@ When updating `ksni`, test **Close → tray → Settings** on Ubuntu. Check both
 ### Prepare and publish
 
 1. Review the working tree and the latest published version. Move the relevant **Unreleased** entries into a dated section such as `## [0.4.0] — 2026-12-12`. Keep **Unreleased** at the top. The workflow expects a nonempty section and a version without a leading `v` in the heading.
-2. Set `workspace.package.version` in [Cargo.toml](../Cargo.toml). Run `cargo check --workspace` to update the two workspace packages in `Cargo.lock`. Verify that the version, changelog heading, and intended tag agree.
+2. Set `workspace.package.version` in [Cargo.toml](../Cargo.toml). Run `cargo check --workspace` to refresh all workspace package versions in `Cargo.lock`, including the private release builder. Check the package list with `cargo metadata --locked --no-deps --format-version 1`. Verify that the version, changelog heading, and intended tag agree.
 3. Run the automated checks and applicable desktop checks. Review the diff, stage only the intended files, commit, and push the release commit to `main`.
 4. Create an annotated tag on that commit and push it. Replace `X.Y.Z` with the new version. A suffix such as `-rc.1` marks a prerelease.
 

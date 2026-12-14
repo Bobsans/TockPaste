@@ -16,7 +16,7 @@ use crate::camera::{self, CameraScan};
 use crate::locale::{Locale, Message};
 use crate::palette::Palette;
 use crate::preferences::RecordOrder;
-use crate::qr_import::{QrImport, decode_qr_image};
+use crate::qr_import::QrImport;
 use crate::window;
 
 pub(crate) mod icons;
@@ -81,7 +81,7 @@ fn apply_palette(ctx: &egui::Context, palette: Palette) {
         let visuals = &mut style.visuals;
         // Avoid egui's extra edge coverage on dark backgrounds. Icons and
         // text share this atlas and are rasterized at the monitor's DPI.
-        visuals.text_alpha_from_coverage = if dark {
+        visuals.text_options.alpha_from_coverage = if dark {
             egui::epaint::AlphaFromCoverage::Gamma(0.90)
         } else {
             egui::epaint::AlphaFromCoverage::Linear
@@ -300,7 +300,7 @@ fn busy_spinner(ui: &mut Ui) -> egui::Response {
 fn surface_for_about(ctx: &egui::Context) -> Frame {
     let inset = window::frame_inset(ctx);
     Frame::new()
-        .fill(ctx.style().visuals.window_fill)
+        .fill(ctx.global_style().visuals.window_fill)
         .corner_radius(window::PANEL_RADIUS)
         .outer_margin(Margin {
             left: 9 + inset,
@@ -443,7 +443,7 @@ fn dialog_panel(ctx: &egui::Context, footer: bool) -> Frame {
     let edge = if footer { 0 } else { window::PANEL_RADIUS };
     let bottom = if footer { window::PANEL_RADIUS } else { 0 };
     Frame::new()
-        .fill(ctx.style().visuals.window_fill)
+        .fill(ctx.global_style().visuals.window_fill)
         .corner_radius(CornerRadius {
             nw: edge,
             ne: edge,
@@ -739,27 +739,35 @@ fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> egui::Response
 #[cfg(not(windows))]
 pub fn show_copy_toast(
     ctx: &egui::Context,
-    frame: &mut window::NativeFrame,
+    shown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     anchor: Option<egui::Pos2>,
     locale: Locale,
-    error: Option<&Message>,
+    result: Result<&Message, &Message>,
     transparency: u8,
 ) {
-    let message = error.map(|message| message.render(locale));
-    let label = message
-        .as_deref()
-        .unwrap_or_else(|| locale.text("code_copied"));
-    let label_width = ctx.fonts_mut(|fonts| {
+    let failed = result.is_err();
+    let message = result.unwrap_or_else(|error| error).render(locale);
+    let label = message.as_ref();
+    let screen_width = if ctx.embed_viewports() {
+        ctx.content_rect().width()
+    } else {
+        ctx.input(|i| i.viewport().monitor_size.map_or(540.0, |size| size.x))
+    };
+    let max_width = (screen_width - 24.0).clamp(120.0, 516.0);
+    let label_size = ctx.fonts_mut(|fonts| {
         fonts
-            .layout_no_wrap(
+            .layout(
                 label.into(),
                 egui::FontId::proportional(14.0),
                 Color32::WHITE,
+                max_width - 60.0,
             )
             .size()
-            .x
     });
-    let size = egui::vec2((label_width + 60.0).max(178.0), 46.0);
+    let size = egui::vec2(
+        (label_size.x.ceil() + 60.0).max(178.0).min(max_width),
+        (label_size.y.ceil() + 24.0).max(46.0),
+    );
     if ctx.embed_viewports() {
         let rect = egui::Align2::CENTER_BOTTOM
             .align_size_within_rect(size, ctx.content_rect())
@@ -767,10 +775,10 @@ pub fn show_copy_toast(
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("copy-toast"));
         paint_copy_toast(
             &ctx.layer_painter(layer),
-            &ctx.style().visuals,
+            &ctx.global_style().visuals,
             rect,
             label,
-            error.is_some(),
+            failed,
             transparency,
         );
         return;
@@ -794,25 +802,32 @@ pub fn show_copy_toast(
         Some(bottom) => viewport.with_position(bottom - egui::vec2(size.x / 2.0, size.y + 32.0)),
         None => viewport,
     };
-    ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("copy-toast"),
-        viewport,
-        |ctx, _| {
-            egui::CentralPanel::default()
-                .frame(Frame::NONE)
-                .show(ctx, |ui| {
-                    paint_copy_toast(
-                        ui.painter(),
-                        ui.visuals(),
-                        ui.max_rect(),
-                        label,
-                        error.is_some(),
-                        transparency,
-                    );
-                });
-            frame.show_toast(ctx, &title);
-        },
-    );
+    let id = egui::ViewportId::from_hash_of("copy-toast");
+    let first = !shown.load(std::sync::atomic::Ordering::Relaxed);
+    let shown = shown.clone();
+    ctx.show_viewport_deferred(id, viewport, move |root_ui, _| {
+        let ctx = &root_ui.ctx().clone();
+        egui::CentralPanel::default()
+            .frame(Frame::NONE)
+            .show_inside(root_ui, |ui| {
+                paint_copy_toast(
+                    ui.painter(),
+                    ui.visuals(),
+                    ui.max_rect(),
+                    message.as_ref(),
+                    failed,
+                    transparency,
+                );
+            });
+        if !shown.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            #[cfg(target_os = "linux")]
+            crate::platform::skip_taskbar(&title);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        }
+    });
+    if first {
+        ctx.request_repaint_of(id);
+    }
 }
 
 #[cfg(not(windows))]
@@ -838,10 +853,11 @@ fn paint_copy_toast(
         egui::StrokeKind::Inside,
     );
     let text_color = visuals.text_color();
-    let text = painter.layout_no_wrap(
+    let text = painter.layout(
         label.to_owned(),
         egui::FontId::proportional(14.0),
         text_color,
+        (rect.width() - 60.0).max(1.0),
     );
     let center = rect.center();
     let icon = center - egui::vec2((text.size().x + 8.0) / 2.0, 0.0);
@@ -885,19 +901,27 @@ fn embedded_copy_toast_allows_clicks_through() {
         egui::Rect::from_center_size(egui::pos2(320.0, 425.0), egui::vec2(230.0, 65.0));
     let clicked = std::cell::Cell::new(false);
     let locale = Locale::from_code("en");
-    let mut frame = window::NativeFrame::default();
-    let mut render = |events| {
-        ctx.run(
+    let shown = Default::default();
+    let render = |events| {
+        ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |root_ui| {
+                let ctx = &root_ui.ctx().clone();
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     clicked.set(ui.put(underneath, Button::new("Action")).clicked());
                 });
-                show_copy_toast(ctx, &mut frame, None, locale, None, 20);
+                show_copy_toast(
+                    ctx,
+                    &shown,
+                    None,
+                    locale,
+                    Ok(&Message::new("code_copied")),
+                    20,
+                );
             },
         )
     };
@@ -930,6 +954,46 @@ fn embedded_copy_toast_allows_clicks_through() {
     assert!(clicked.get());
 }
 
+#[cfg(not(windows))]
+#[test]
+fn persistent_copy_notice_and_errors_fit_a_narrow_screen() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 360.0));
+    let shown = Default::default();
+    for locale in Locale::available() {
+        for result in [
+            Ok(Message::new("code_copied_persistent")),
+            Err(Message::new("clipboard_unavailable")),
+        ] {
+            let label = result.as_ref().unwrap_or_else(|error| error).render(locale);
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |root_ui| {
+                    let ctx = &root_ui.ctx().clone();
+                    show_copy_toast(ctx, &shown, None, locale, result.as_ref(), 20);
+                },
+            );
+            let texts = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(texts.len(), 1);
+            assert_eq!(texts[0].galley.text(), label.as_ref());
+            assert!(screen.contains_rect(egui::Rect::from_min_size(
+                texts[0].pos,
+                texts[0].galley.size()
+            )));
+        }
+    }
+}
+
 fn sensitive_input(
     ui: &mut Ui,
     value: &mut String,
@@ -948,7 +1012,7 @@ fn sensitive_input(
         .show(ui);
     output.state.clear_undoer();
     output.state.store(ui.ctx(), output.response.id);
-    output.response
+    output.response.response
 }
 
 fn password(
@@ -1211,7 +1275,7 @@ fn paint_countdown(
     period: u64,
     locale: Locale,
 ) {
-    let style = painter.ctx().style();
+    let style = painter.ctx().global_style();
     let accent = if seconds <= 3 {
         style.visuals.error_fg_color
     } else {
@@ -1762,7 +1826,8 @@ fn labeled_field<R>(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui) -> 
 }
 
 impl TockPaste {
-    pub fn render_main(&mut self, ctx: &egui::Context) {
+    pub fn render_main(&mut self, root_ui: &mut egui::Ui) {
+        let ctx = &root_ui.ctx().clone();
         let locale = self.locale();
         self.root_frame
             .paint_shell(ctx, self.preferences.transparency);
@@ -1772,7 +1837,7 @@ impl TockPaste {
         } else {
             "TockPaste"
         };
-        let close = window::title_bar(ctx, locale, brand, true, !modal_open, |ui| {
+        let close = window::title_bar(root_ui, locale, brand, true, !modal_open, |ui| {
             ui.add_enabled_ui(!modal_open, |ui| {
                 let spacing = ui.spacing_mut();
                 spacing.item_spacing.x = 6.0;
@@ -1825,7 +1890,21 @@ impl TockPaste {
                 top: 0,
                 bottom: 12 + inset,
             }))
-            .show(ctx, |ui| {
+            .show_inside(root_ui, |ui| {
+                #[cfg(windows)]
+                if self.platform.session_lock_unavailable() {
+                    error(ui, &Message::new("session_lock_unavailable"), locale);
+                }
+                if let Some(warning) = self.preferences.warning() {
+                    error(ui, &warning, locale);
+                }
+                if self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|vault| vault.sync_unconfirmed())
+                {
+                    error(ui, &Message::new("storage_sync_unconfirmed"), locale);
+                }
                 ui.add_enabled_ui(!modal_open, |ui| {
                     if self.page == Page::Settings {
                         self.settings(ui);
@@ -1846,7 +1925,8 @@ impl TockPaste {
 
     fn show_notice(&mut self, ctx: &egui::Context, locale: Locale) {
         let id = egui::Id::new("main-notice");
-        let Some((message, is_error)) = &self.flash else {
+        let Some((message, is_error)) = self.password_notice.as_ref().or(self.flash.as_ref())
+        else {
             ctx.data_mut(|data| data.remove::<(egui::Id, Instant)>(id));
             return;
         };
@@ -1861,9 +1941,11 @@ impl TockPaste {
             timer.1
         });
         let remaining = expires.saturating_duration_since(Instant::now());
-        let mut close = !is_error && remaining.is_zero();
+        // A session lock may hide the screen for longer than the ordinary toast lifetime.
+        let dismissible = *is_error || self.password_notice.is_some();
+        let mut close = !dismissible && remaining.is_zero();
         if !close {
-            if !is_error {
+            if !dismissible {
                 ctx.request_repaint_after(remaining);
             }
             egui::Area::new(id)
@@ -1889,7 +1971,7 @@ impl TockPaste {
                                 };
                                 ui.label(icon.text().color(color));
                                 ui.add(egui::Label::new(text.as_ref()).wrap());
-                                if *is_error {
+                                if dismissible {
                                     close = ui.button(locale.text("close")).clicked();
                                 }
                             });
@@ -1898,7 +1980,10 @@ impl TockPaste {
         }
         if close {
             ctx.data_mut(|data| data.remove::<(egui::Id, Instant)>(id));
-            self.flash = None;
+            if self.password_notice.take().is_none() {
+                self.flash = None;
+            }
+            ctx.request_repaint();
         }
     }
 
@@ -2161,13 +2246,14 @@ impl TockPaste {
         ))
     }
 
-    pub fn paint_about(&mut self, ctx: &egui::Context, class: egui::ViewportClass) -> bool {
+    pub fn paint_about(&mut self, root_ui: &mut egui::Ui, class: egui::ViewportClass) -> bool {
+        let ctx = &root_ui.ctx().clone();
         let locale = self.locale();
         let Some(frame) = &mut self.about_frame else {
             return false;
         };
         let previous_license = self.licenses.open;
-        let native = class != egui::ViewportClass::Embedded;
+        let native = class != egui::ViewportClass::EmbeddedWindow;
         let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         let close = if (native && ctx.input(|i| i.viewport().close_requested()))
             || (escape && !self.licenses.back())
@@ -2177,10 +2263,10 @@ impl TockPaste {
             frame.child(ctx, &format!("TockPaste · {}", locale.text("about")), None);
             frame.paint_shell(ctx, self.preferences.transparency);
             let title_close =
-                window::title_bar(ctx, locale, locale.text("about"), false, true, |_| {});
+                window::title_bar(root_ui, locale, locale.text("about"), false, true, |_| {});
             egui::CentralPanel::default()
                 .frame(surface_for_about(ctx))
-                .show(ctx, |ui| {
+                .show_inside(root_ui, |ui| {
                     frame.fade_in(ui);
                     about_content(ui, locale, &mut self.licenses);
                 });
@@ -2241,6 +2327,7 @@ impl TockPaste {
         }
         let (heading, mut size) = match &dialog {
             Dialog::Unlock(_) => (locale.text("unlock_vault"), [462.0, 372.0]),
+            Dialog::ConfirmSession(_) => (locale.text("access_mode"), [508.0, 376.0]),
             Dialog::Open { .. } => (locale.text("open_vault"), [476.0, 380.0]),
             Dialog::Create { .. } => (locale.text("create_vault"), [476.0, 465.0]),
             Dialog::Record(draft) => {
@@ -2281,13 +2368,27 @@ impl TockPaste {
         }
         let title = format!("TockPaste · {heading}");
         let mut closed = false;
-        root.show_viewport_immediate(
-            dialog_id(),
-            self.dialog_frame
-                .dialog_viewport(root, dialog_id(), &title, size),
-            |ctx, class| {
-                let busy = self.busy();
-                if class != egui::ViewportClass::Embedded {
+        let busy = self.busy();
+        if root.embed_viewports() {
+            let ctx = root;
+            let result = egui::Modal::new(egui::Id::new("dialog-embedded")).show(ctx, |ui| {
+                ui.set_width(size[0].min(ctx.content_rect().width() - 48.0).max(0.0));
+                ui.push_id("form", |ui| {
+                    let entered = self.dialog_form(ui, &mut dialog, heading, busy);
+                    let (submit, cancel) = self.dialog_actions(ui, &dialog, busy);
+                    closed = !busy
+                        && (cancel
+                            || ((submit || entered) && self.submit_dialog(ctx, &mut dialog)));
+                });
+            });
+            closed |= !busy && result.should_close();
+        } else {
+            root.show_viewport_immediate(
+                dialog_id(),
+                self.dialog_frame
+                    .dialog_viewport(root, dialog_id(), &title, size),
+                |root_ui, _| {
+                    let ctx = &root_ui.ctx().clone();
                     self.dialog_frame.child(ctx, &title, Some(&self.root_frame));
                     self.dialog_frame
                         .paint_shell(ctx, self.preferences.transparency);
@@ -2304,7 +2405,7 @@ impl TockPaste {
                         Dialog::Unlock(_) => "TockPaste",
                         _ => heading,
                     };
-                    if window::title_bar(ctx, locale, caption, false, !busy, |_| {}) {
+                    if window::title_bar(root_ui, locale, caption, false, !busy, |_| {}) {
                         closed = true;
                         return;
                     }
@@ -2315,14 +2416,14 @@ impl TockPaste {
                         std::mem::discriminant(&dialog),
                         self.dialog_error.is_some(),
                     ));
-                    let (submit, cancel) = egui::TopBottomPanel::bottom(footer)
+                    let (submit, cancel) = egui::Panel::bottom(footer)
                         .show_separator_line(false)
                         .frame(dialog_panel(ctx, true))
-                        .show(ctx, |ui| self.dialog_actions(ui, &dialog, busy))
+                        .show_inside(root_ui, |ui| self.dialog_actions(ui, &dialog, busy))
                         .inner;
                     let entered = egui::CentralPanel::default()
                         .frame(dialog_body_panel(ctx, &dialog))
-                        .show(ctx, |ui| {
+                        .show_inside(root_ui, |ui| {
                             self.dialog_frame.fade_in(ui);
                             self.dialog_form(ui, &mut dialog, heading, busy)
                         })
@@ -2331,23 +2432,9 @@ impl TockPaste {
                         && (cancel
                             || ctx.input(|input| input.key_pressed(egui::Key::Escape))
                             || ((submit || entered) && self.submit_dialog(ctx, &mut dialog)));
-                } else {
-                    let result =
-                        egui::Modal::new(egui::Id::new("dialog-embedded")).show(ctx, |ui| {
-                            ui.set_width(size[0].min(ctx.content_rect().width() - 48.0).max(0.0));
-                            ui.push_id("form", |ui| {
-                                let entered = self.dialog_form(ui, &mut dialog, heading, busy);
-                                let (submit, cancel) = self.dialog_actions(ui, &dialog, busy);
-                                closed = !busy
-                                    && (cancel
-                                        || ((submit || entered)
-                                            && self.submit_dialog(ctx, &mut dialog)));
-                            });
-                        });
-                    closed |= !busy && result.should_close();
-                }
-            },
-        );
+                },
+            );
+        }
         if closed {
             self.dialog_error = None;
             root.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -2388,6 +2475,7 @@ impl TockPaste {
         }
         let label = match dialog {
             Dialog::Unlock(_) => locale.text("unlock"),
+            Dialog::ConfirmSession(_) => locale.text("continue"),
             Dialog::Open { .. } => locale.text("open"),
             Dialog::Create { .. } => locale.text("create"),
             Dialog::Remove(_) => locale.text("delete"),
@@ -2416,7 +2504,8 @@ impl TockPaste {
             };
             let submit = ui
                 .add_enabled(
-                    !busy && qr_import.is_none_or(|qr| qr.ready()),
+                    !busy
+                        && qr_import.is_none_or(|qr| qr.can_submit(ui.ctx().cumulative_frame_nr())),
                     action.min_size(egui::vec2(108.0, 38.0)),
                 )
                 .clicked();
@@ -2492,6 +2581,16 @@ impl TockPaste {
                         &mut self.focus_dialog,
                         locale,
                     ),
+                    Dialog::ConfirmSession(field) => {
+                        caption(ui, locale.text("confirm_session_hint"));
+                        password(
+                            ui,
+                            field,
+                            locale.text("master_password"),
+                            &mut self.focus_dialog,
+                            locale,
+                        )
+                    }
                     Dialog::Open {
                         path,
                         password: field,
@@ -2612,6 +2711,14 @@ impl TockPaste {
 
     fn submit_dialog(&mut self, ctx: &egui::Context, dialog: &mut Dialog) -> bool {
         let result = match dialog {
+            Dialog::ConfirmSession(field) => {
+                if field.value.is_empty() {
+                    Err(Message::new("enter_password"))
+                } else {
+                    self.confirm_session(ctx, std::mem::take(field).value);
+                    Ok(false)
+                }
+            }
             Dialog::Unlock(field) => {
                 if field.value.is_empty() {
                     Err(Message::new("enter_password"))
@@ -2685,7 +2792,8 @@ impl TockPaste {
             Dialog::Record(draft)
                 if draft.preview.is_none() && draft.source == ImportSource::Qr =>
             {
-                if draft.qr.ready() {
+                if draft.pending_source.is_none() && draft.qr.can_submit(ctx.cumulative_frame_nr())
+                {
                     self.save_import(&draft.qr.records).map(|()| true)
                 } else {
                     Ok(false)
@@ -2704,6 +2812,38 @@ impl TockPaste {
 
     fn qr_fields(&mut self, ui: &mut Ui, draft: &mut RecordDraft) {
         let locale = self.locale();
+        if draft.pending_source.is_some() {
+            // A late single-image result must not replace the source selected in this frame.
+            let texture = draft
+                .qr
+                .camera
+                .as_ref()
+                .and_then(|camera| camera.preview.as_ref());
+            qr_preview(ui, &draft.qr, texture, locale);
+            return;
+        }
+        let frame = ui.ctx().cumulative_frame_nr();
+        if let Some(reason) = draft.qr.blocking_error() {
+            error(ui, &reason, locale);
+            if ui.button(locale.text("restart_import")).clicked() {
+                draft.qr = QrImport::default();
+                self.dialog_error = None;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        if draft.qr.image_progress().is_some() {
+            draft.qr.poll_images(frame);
+            ui.ctx().request_repaint_after(Duration::from_millis(32));
+            if let Some((finished, total)) = draft.qr.image_progress() {
+                ui.horizontal(|ui| {
+                    busy_spinner(ui);
+                    ui.label(format!("{} / {}", finished, total));
+                });
+                qr_preview(ui, &draft.qr, None, locale);
+                return;
+            }
+        }
         if draft.qr.camera.is_none()
             && draft.qr.errors.is_empty()
             && !draft.qr.has_results()
@@ -2748,25 +2888,17 @@ impl TockPaste {
                 )
                 .clicked()
             {
-                draft.qr.camera = None;
+                draft.qr.finish_scan(frame);
                 if let Some(paths) = rfd::FileDialog::new()
                     .set_title(locale.text("qr_image_title"))
                     .add_filter(locale.text("qr_image_filter"), &["png", "jpg", "jpeg"])
                     .pick_files()
                 {
                     self.dialog_error = None;
-                    draft.qr.errors.clear();
-                    for (index, path) in paths.iter().enumerate() {
-                        if let Err(message) =
-                            decode_qr_image(path).and_then(|codes| draft.qr.add_codes(&codes))
-                        {
-                            draft.qr.errors.push(
-                                Message::new("qr_image_error")
-                                    .with("index", index + 1)
-                                    .with_detail(message),
-                            );
-                        }
+                    if let Err(error) = draft.qr.start_images(paths) {
+                        self.dialog_error = Some(error);
                     }
+                    ui.ctx().request_repaint();
                 }
             }
             if camera::AVAILABLE {
@@ -2775,7 +2907,8 @@ impl TockPaste {
                         .add_sized([width, 38.0], Button::new(locale.text("camera_stop")))
                         .clicked()
                     {
-                        draft.qr.camera = None;
+                        draft.qr.finish_scan(frame);
+                        ui.ctx().request_repaint();
                         self.dialog_error = None;
                     }
                 } else if ui
@@ -2823,7 +2956,8 @@ impl TockPaste {
             Vec::new()
         };
         if draft.qr.add_camera_codes(&codes) {
-            draft.qr.camera = None;
+            draft.qr.finish_scan(frame);
+            ui.ctx().request_repaint();
         }
         if let Some(record) = draft.qr.take_single_standard_record() {
             draft.qr = Default::default();
@@ -2938,6 +3072,14 @@ impl TockPaste {
     }
 
     fn quick_height(&self) -> f32 {
+        #[cfg(windows)]
+        if self.platform.session_lock_unavailable() {
+            return self.quick_body_height() + 60.0;
+        }
+        self.quick_body_height()
+    }
+
+    fn quick_body_height(&self) -> f32 {
         if self
             .quick
             .as_ref()
@@ -2984,9 +3126,10 @@ impl TockPaste {
         )
     }
 
-    pub fn paint_quick(&mut self, ctx: &egui::Context, class: egui::ViewportClass) -> bool {
+    pub fn paint_quick(&mut self, root_ui: &mut egui::Ui, class: egui::ViewportClass) -> bool {
+        let ctx = &root_ui.ctx().clone();
         let locale = self.locale();
-        let native = class != egui::ViewportClass::Embedded;
+        let native = class != egui::ViewportClass::EmbeddedWindow;
         let height = self.quick_height();
         if self.quick_busy() {
             self.finish_job(ctx);
@@ -3016,7 +3159,7 @@ impl TockPaste {
                 if native {
                     egui::CentralPanel::default()
                         .frame(Frame::NONE)
-                        .show(ctx, |ui| {
+                        .show_inside(root_ui, |ui| {
                             ui.centered_and_justified(busy_spinner);
                         });
                 }
@@ -3025,7 +3168,7 @@ impl TockPaste {
                     .frame(
                         Frame::new().inner_margin(Margin::same(INSET + window::frame_inset(ctx))),
                     )
-                    .show(ctx, |ui| {
+                    .show_inside(root_ui, |ui| {
                         self.quick_frame.fade_in(ui);
                         self.quick_content(ui);
                     });
@@ -3093,6 +3236,10 @@ impl TockPaste {
 
     fn quick_content(&mut self, ui: &mut Ui) {
         let locale = self.locale();
+        #[cfg(windows)]
+        if self.platform.session_lock_unavailable() {
+            error(ui, &Message::new("session_lock_unavailable"), locale);
+        }
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.close_quick();
             return;
@@ -3344,7 +3491,8 @@ mod qr_tests {
             .get_mut(&egui::ViewportId::ROOT)
             .unwrap()
             .monitor_size = Some(egui::vec2(1280.0, 720.0));
-        let _ = ctx.run(input, |ctx| {
+        let _ = ctx.run_ui(input, |root_ui| {
+            let ctx = &root_ui.ctx().clone();
             for (source, advanced) in [
                 (ImportSource::Manual, false),
                 (ImportSource::Manual, true),
@@ -3378,16 +3526,24 @@ mod qr_tests {
                 .get_mut(&egui::ViewportId::ROOT)
                 .unwrap()
                 .native_pixels_per_point = Some(scale);
-            let _ = ctx.run(input, |ctx| {
-                window::title_bar(ctx, locale, locale.text("new_record"), false, true, |_| {});
-                egui::TopBottomPanel::bottom("actions")
+            let _ = ctx.run_ui(input, |root_ui| {
+                let ctx = &root_ui.ctx().clone();
+                window::title_bar(
+                    root_ui,
+                    locale,
+                    locale.text("new_record"),
+                    false,
+                    true,
+                    |_| {},
+                );
+                egui::Panel::bottom("actions")
                     .frame(dialog_panel(ctx, true))
-                    .show(ctx, |ui| {
+                    .show_inside(root_ui, |ui| {
                         ui.add_sized([108.0, 38.0], primary_button(ui, locale.text("review")));
                     });
                 egui::CentralPanel::default()
                     .frame(dialog_body_panel(ctx, &dialog))
-                    .show(ctx, |ui| {
+                    .show_inside(root_ui, |ui| {
                         let Dialog::Record(draft) = &mut dialog else {
                             unreachable!()
                         };
@@ -3416,15 +3572,15 @@ mod qr_tests {
         for locale in Locale::available() {
             let screen =
                 egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(CAMERA_WIDTH, 266.0));
-            let output = ctx.run(
+            let output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(screen),
                     ..Default::default()
                 },
-                |ctx| {
+                |root_ui| {
                     egui::CentralPanel::default()
                         .frame(Frame::NONE)
-                        .show(ctx, |ui| camera_connecting(ui, screen.height(), locale));
+                        .show_inside(root_ui, |ui| camera_connecting(ui, screen.height(), locale));
                 },
             );
             let label = output
@@ -3449,13 +3605,13 @@ mod qr_tests {
         let mut fields = [PasswordEntry::default(), PasswordEntry::default()];
         let locale = Locale::from_code("ru");
         let mut render = |events| {
-            ctx.run(
+            ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         ui.set_width(400.0);
                         for field in &mut fields {
                             assert!(!password(ui, field, "Password", &mut false, locale));
@@ -3519,7 +3675,7 @@ mod qr_tests {
                 egui::ColorImage::filled([w, h], Color32::BLACK),
                 egui::TextureOptions::LINEAR,
             );
-            let output = ctx.run(
+            let output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -3527,10 +3683,10 @@ mod qr_tests {
                     )),
                     ..Default::default()
                 },
-                |ctx| {
+                |root_ui| {
                     egui::CentralPanel::default()
                         .frame(Frame::NONE)
-                        .show(ctx, |ui| {
+                        .show_inside(root_ui, |ui| {
                             qr_preview(
                                 ui,
                                 &QrImport::default(),
@@ -3572,18 +3728,18 @@ mod qr_tests {
         qr.errors
             .push(Message::new("migration_version").with("version", 3));
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(440.0, 210.0));
-        let output = ctx.run(
+        let output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
-            |ctx| {
-                egui::TopBottomPanel::bottom("actions")
-                    .exact_height(50.0)
-                    .show(ctx, |ui| {
+            |root_ui| {
+                egui::Panel::bottom("actions")
+                    .exact_size(50.0)
+                    .show_inside(root_ui, |ui| {
                         ui.label("Импортировать");
                     });
-                egui::CentralPanel::default().show(ctx, |ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     qr_preview(ui, &qr, Some(&texture), Locale::from_code("ru"))
                 });
             },
@@ -3658,8 +3814,8 @@ mod quick_tests {
         let ctx = egui::Context::default();
         let selected = 999;
         for scroll_to_selection in [true, false] {
-            let _ = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_ui(Default::default(), |root_ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     ui.spacing_mut().item_spacing.y = ROW_GAP;
                     record_scroll_area()
                         .max_height(3.0 * ROW_HEIGHT)
@@ -3685,7 +3841,7 @@ mod quick_tests {
         let render = |events| {
             let mut area = egui::Rect::NOTHING;
             let mut rows = egui::Rect::NOTHING;
-            let _ = ctx.run(
+            let _ = ctx.run_ui(
                 egui::RawInput {
                     events,
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -3694,8 +3850,8 @@ mod quick_tests {
                     )),
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         area = ui.available_rect_before_wrap();
                         record_scroll_area().show(ui, |ui| {
                             rows = RecordRows::allocate(ui, 34).rect(0);
@@ -3721,13 +3877,13 @@ mod quick_tests {
             egui::vec2(920.0, 604.0),
             egui::vec2(1100.0, 720.0),
         ] {
-            let _ = ctx.run(
+            let _ = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         let bounds = ui.available_rect_before_wrap();
                         record_columns(ui, |columns| {
                             let list = columns[0].max_rect();
@@ -3765,13 +3921,13 @@ mod quick_tests {
                     unix_seconds: Some(11),
                     locale,
                 };
-                let output = ctx.run(
+                let output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(screen),
                         ..Default::default()
                     },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
+                    |root_ui| {
+                        egui::CentralPanel::default().show_inside(root_ui, |ui| {
                             ui.set_width(300.0);
                             record_detail(ui, &record, clock, false);
                         });
@@ -3824,8 +3980,8 @@ mod quick_tests {
                 unix_seconds: Some(now),
                 locale: Locale::from_code(locale),
             };
-            let frame = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let frame = ctx.run_ui(Default::default(), |root_ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     let rows = RecordRows::allocate(ui, 1);
                     record_row(ui, rows.rect(0), rows.id.with(0), &record, true, clock);
                     let mut selected = 0;
@@ -3873,14 +4029,14 @@ mod quick_tests {
             time += 0.025;
             let mut first = egui::Rect::NOTHING;
             let mut result = None;
-            let frame = ctx.run(
+            let frame = ctx.run_ui(
                 egui::RawInput {
                     events,
                     time: Some(time),
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         ui.spacing_mut().item_spacing.y = ROW_GAP;
                         first = egui::Rect::from_min_size(
                             ui.next_widget_position(),
@@ -3969,7 +4125,7 @@ mod quick_tests {
                 let mut viewport = egui::Rect::NOTHING;
                 let mut offset = 0.0;
                 let mut action = None;
-                let _ = ctx.run(
+                let _ = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -3979,8 +4135,8 @@ mod quick_tests {
                         time: Some(time),
                         ..Default::default()
                     },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
+                    |root_ui| {
+                        egui::CentralPanel::default().show_inside(root_ui, |ui| {
                             ui.spacing_mut().item_spacing.y = ROW_GAP;
                             let mut scroll = record_scroll_area().max_height(3.0 * pitch);
                             if let Some(initial) = initial_offset.take() {
@@ -4070,7 +4226,7 @@ mod quick_tests {
             for (mode, dark) in [(Appearance::Dark, true), (Appearance::Light, false)] {
                 mode.apply(&ctx);
                 let colors = palette.colors(dark);
-                let visuals = &ctx.style().visuals;
+                let visuals = &ctx.global_style().visuals;
                 assert_eq!(visuals.panel_fill, colors.background);
                 assert_eq!(visuals.window_fill, colors.surface);
                 assert_eq!(visuals.text_color(), colors.text);
@@ -4085,12 +4241,12 @@ mod quick_tests {
         let ctx = egui::Context::default();
         configure_style(&ctx);
         Appearance::Dark.apply(&ctx);
-        let dark = &ctx.style().visuals;
+        let dark = &ctx.global_style().visuals;
         assert!(dark.dark_mode);
         assert_eq!(dark.panel_fill, Palette::Sand.colors(true).background);
         assert_ne!(dark.extreme_bg_color, dark.panel_fill);
         Appearance::Light.apply(&ctx);
-        let light = &ctx.style().visuals;
+        let light = &ctx.global_style().visuals;
         assert!(!light.dark_mode);
         assert_eq!(light.panel_fill, Palette::Sand.colors(false).background);
     }
@@ -4105,8 +4261,8 @@ mod quick_tests {
             let mut quick = quick_query.to_owned();
             let mut main_center = 0.0;
             let mut quick_center = 0.0;
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let output = ctx.run_ui(egui::RawInput::default(), |root_ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     main_center = ui
                         .add(input_field(&mut main).hint_text(search_hint))
                         .rect
@@ -4148,13 +4304,13 @@ mod quick_tests {
         let mut query = "Аккаунт".to_owned();
         let field_id = egui::Id::new("test-search");
         ctx.memory_mut(|memory| memory.request_focus(field_id));
-        let output = ctx.run(
+        let output = ctx.run_ui(
             egui::RawInput {
                 events: vec![key_event(Key::A, Modifiers::COMMAND), Event::Copy],
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |root_ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     assert!(!ui.label("Записи").sense.senses_drag());
                     ui.add(input_field(&mut query).id(field_id));
                 });
@@ -4194,7 +4350,7 @@ mod quick_tests {
             app.page = Page::Entries;
             app.quick = Some(Quick::default());
             let mut render = |events| {
-                ctx.run(
+                ctx.run_ui(
                     egui::RawInput {
                         events,
                         screen_rect: Some(egui::Rect::from_min_size(
@@ -4203,8 +4359,9 @@ mod quick_tests {
                         )),
                         ..Default::default()
                     },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| app.quick_content(ui));
+                    |root_ui| {
+                        egui::CentralPanel::default()
+                            .show_inside(root_ui, |ui| app.quick_content(ui));
                     },
                 )
             };
@@ -4268,8 +4425,8 @@ mod quick_tests {
                     )),
                     ..Default::default()
                 };
-                let output = ctx.run(input, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                let output = ctx.run_ui(input, |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         let bounds = ui.available_rect_before_wrap();
                         let button = quick_controls(ui, can_copy, locale);
                         assert!(button.enabled() && button.sense.senses_click());

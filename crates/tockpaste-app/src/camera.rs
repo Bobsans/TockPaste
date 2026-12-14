@@ -91,19 +91,53 @@ impl CameraScan {
     }
 }
 
+#[test]
+fn import_is_frozen_until_the_final_camera_result_has_been_shown() {
+    let mut import = crate::qr_import::QrImport::default();
+    let code = |account| {
+        Zeroizing::new(format!(
+            "otpauth://totp/Example:{account}?secret=JBSWY3DPEHPK3PXP"
+        ))
+    };
+    import.add_codes(&[code("first")]).unwrap();
+    assert!(import.can_submit(1));
+    import.camera = Some(CameraScan {
+        select: mpsc::channel().0,
+        events: mpsc::channel().1,
+        frames: mpsc::channel().1,
+        devices: Vec::new(),
+        selected: 0,
+        preview: None,
+        error: None,
+    });
+    assert!(!import.can_submit(2));
+    assert!(import.take_single_standard_record().is_none());
+    assert!(import.add_camera_codes(&[code("second")]));
+    import.finish_scan(2);
+    assert!(!import.can_submit(2));
+    assert!(import.can_submit(3));
+    assert_eq!(import.records.len(), 2);
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod native;
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod backend {
     use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
     use std::time::{Duration, Instant};
 
+    use super::native::{Camera, query};
     use eframe::egui;
     use image::imageops::FilterType;
     use image::{DynamicImage, ImageFormat};
-    use nokhwa::pixel_format::RgbFormat;
-    use nokhwa::utils::{
-        ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
+    use nokhwa_core::buffer::Buffer;
+    use nokhwa_core::pixel_format::RgbFormat;
+    #[cfg(target_os = "linux")]
+    use nokhwa_core::traits::CaptureBackendTrait;
+    use nokhwa_core::types::{
+        CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
     };
-    use nokhwa::{Buffer, Camera, query};
     use zeroize::Zeroizing;
 
     use super::{Event, Frame, Message};
@@ -124,7 +158,7 @@ mod backend {
             send(Event::Error(None, message));
             return;
         }
-        let devices = match query(ApiBackend::Auto) {
+        let devices = match query() {
             Ok(devices) if !devices.is_empty() => devices,
             Ok(_) => {
                 send(Event::Error(None, Message::new("camera_missing")));
@@ -165,7 +199,7 @@ mod backend {
     fn request_access(selections: &Receiver<usize>) -> Result<(), Message> {
         use std::sync::mpsc;
         let (permission, result) = mpsc::channel();
-        nokhwa::nokhwa_initialize(move |granted| {
+        nokhwa_bindings_macos::request_permission_with_callback(move |granted| {
             let _ = permission.send(granted);
         });
         loop {
@@ -188,14 +222,7 @@ mod backend {
         Ok(())
     }
 
-    fn capture(
-        device: usize,
-        index: CameraIndex,
-        selections: &Receiver<usize>,
-        frames: &SyncSender<Frame>,
-        ctx: &egui::Context,
-        viewport: egui::ViewportId,
-    ) -> Result<Option<usize>, Message> {
+    fn open_camera(index: &CameraIndex) -> Result<Camera, Message> {
         let preferred = [
             FrameFormat::MJPEG,
             FrameFormat::YUYV,
@@ -207,7 +234,7 @@ mod backend {
             .find_map(|format| {
                 let format = CameraFormat::new_from(1920, 1080, format, 30);
                 Camera::new(
-                    index.clone(),
+                    index,
                     RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(format)),
                 )
                 .ok()
@@ -223,7 +250,20 @@ mod backend {
         camera
             .open_stream()
             .map_err(|_| Message::new("camera_enable_error"))?;
+        Ok(camera)
+    }
+
+    fn capture(
+        device: usize,
+        index: CameraIndex,
+        selections: &Receiver<usize>,
+        frames: &SyncSender<Frame>,
+        ctx: &egui::Context,
+        viewport: egui::ViewportId,
+    ) -> Result<Option<usize>, Message> {
+        let mut camera = open_camera(&index)?;
         let mut next_frame = Instant::now();
+        let mut received_frame = false;
         let mut last_codes: Vec<Zeroizing<String>> = Vec::new();
         loop {
             match selections.try_recv() {
@@ -231,14 +271,19 @@ mod backend {
                 Err(TryRecvError::Disconnected) => return Ok(None),
                 Err(TryRecvError::Empty) => {}
             }
-            let frame = camera
-                .frame()
-                .map_err(|_| Message::new("camera_frame_lost"))?;
+            let frame = camera.frame().map_err(|_| {
+                Message::new(if received_frame {
+                    "camera_frame_lost"
+                } else {
+                    "camera_open_error"
+                })
+            })?;
             if frame.buffer().is_empty() || Instant::now() < next_frame {
                 continue;
             }
             next_frame = Instant::now() + Duration::from_millis(100);
             let image = decode_frame(&frame).ok_or(Message::new("camera_format_error"))?;
+            received_frame = true;
             let codes = decode_camera_qr(image.to_luma8());
             let pixels_per_point = ctx.input_for(viewport, |input| input.pixels_per_point());
             let preview_limit = (640.0 * pixels_per_point).ceil().clamp(640.0, 1280.0) as u32;
@@ -295,13 +340,35 @@ mod backend {
                 .encode_image(&image)
                 .unwrap();
             let frame = Buffer::new(
-                nokhwa::utils::Resolution::new(image.width(), image.height()),
+                nokhwa_core::types::Resolution::new(image.width(), image.height()),
                 &jpeg,
                 FrameFormat::MJPEG,
             );
             let codes = decode_camera_qr(decode_frame(&frame).unwrap().into_luma8());
             assert_eq!(codes.len(), 1);
             assert_eq!(codes[0].as_str(), uri);
+        }
+
+        #[test]
+        #[ignore = "opens a physical camera and decodes one frame in memory"]
+        fn physical_camera_frame() {
+            let (_tx, rx) = std::sync::mpsc::channel();
+            request_access(&rx).unwrap();
+            let devices = query().expect("camera enumeration");
+            println!("Detected {} video devices", devices.len());
+            let id = std::env::var("TOCKPASTE_CAMERA_INDEX")
+                .map(|value| value.parse::<usize>().expect("invalid camera index"))
+                .unwrap_or(0);
+            let device = devices.get(id).expect("camera index unavailable");
+            let mut camera = open_camera(device.index()).unwrap();
+            let frame = camera.frame().expect("camera frame");
+            let image = decode_frame(&frame).expect("camera image");
+            assert!(image.width() > 0 && image.height() > 0);
+            println!(
+                "Device {id} decoded {} x {} frame in memory",
+                image.width(),
+                image.height()
+            );
         }
     }
 }

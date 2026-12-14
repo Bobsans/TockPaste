@@ -13,7 +13,9 @@ The file format protects a stolen copy of the vault and detects corruption. Whil
 - **Key derivation.** Argon2id derives a 256-bit key from the master password and a random 128-bit salt. Version 1 fixes the parameters at 64 MiB of memory, three passes, and four lanes. See [RFC 9106, section 4](https://www.rfc-editor.org/rfc/rfc9106.html#section-4).
 - **Encryption.** AES-256-GCM encrypts the contents with a 128-bit authentication tag. Each save uses a fresh random 96-bit nonce. The plaintext header contains the `TOCKPAST` signature, a version byte, the salt, and the nonce. AES-GCM authenticates the header as additional data. Random values come from the operating system’s cryptographic random number generator. See [Argon2id](https://docs.rs/argon2/latest/argon2/) and [AES-GCM](https://docs.rs/aes-gcm/latest/aes_gcm/).
 - **Opening a file.** TockPaste checks the file size, signature, and format version before deriving the key. It verifies the authentication tag before parsing the contents. A wrong password or damaged file produces an error and leaves the original file intact.
-- **Saving.** TockPaste writes an encrypted temporary file in the destination directory, flushes it to disk, and replaces the original. The first save uses the same approach. Atomic replacement and crash recovery need separate verification on each OS. After a failure, either the previous file or the complete new file should remain readable. Write locks live in the `locks` subdirectory of the app data directory. Before saving, TockPaste checks for external changes to avoid overwriting a newer copy.
+- **Saving.** TockPaste writes an encrypted temporary file in the destination directory and flushes it before replacing the original. It retains the profile lock in the app data directory. Before replacement, current versions also coordinate across profiles using a lock on the destination file on Unix and an exclusive temporary `.write-lock` file next to the vault on Windows. Windows removes that file when the handle closes. TockPaste compares the current encrypted contents with the snapshot it opened while holding the lock. A conflict requires reopening the vault. First saves and backups refuse to overwrite existing files.
+- **Power loss.** On Unix the app also synchronizes the parent directory after publishing the file. If this last operation fails, the new file is already visible. The app keeps the new state, including any changed password, and warns that persistence is uncertain. Save a separate backup.
+- **Shared folders.** Use one writer at a time. Older versions, other programs and remote sync clients may ignore the lock or replace the file after the final check. Locking and crash recovery depend on the filesystem. Back up the vault before switching computers.
 - **Password changes and backups.** Changing the master password generates a fresh salt and re-encrypts the entire vault. Existing backups still require the password in effect when you created them. Once TockPaste verifies the password, the backup you opened becomes the active vault.
 
 ## Passwords, secrets, and codes in use
@@ -28,9 +30,11 @@ For a legacy WebAuthn PRF binding, TockPaste prompts for the master password imm
 
 When changing the password, you can choose to keep Windows Hello. TockPaste prepares a new binding and activates it after saving the file with the new salt and key. Canceling confirmation keeps the previous password and binding. If you clear the option to keep Windows Hello, use the new master password to unlock the vault.
 
+Password derivation runs in a worker. The main event loop checks the current vault against the verified snapshot before committing the change. Locking first discards the pending result, including any staged Hello binding. A completed change survives locking, along with a status message that contains no keys or passwords.
+
 ### Unlock sessions
 
-- **At startup and for every request.** A code request has its own temporary session. Once you unlock, search runs against temporarily decrypted data. Confirming a selection allows TockPaste to calculate and copy one code for that record. Copying the code or closing the panel releases the key and decrypted contents.
+- **At startup and for every request.** The main window keeps the editing key and records until you lock the vault or quit. Each code request uses a separate temporary session. Copying a code or closing the panel releases that temporary session. Switching to session-wide access requires the master password again. TockPaste checks the vault path and encrypted snapshot before applying the change.
 - **Only at startup.** The vault stays unlocked until you lock it or quit. TockPaste keeps the master password and key in memory only as long as the chosen mode requires, minimizes copies of sensitive data, and clears mutable buffers under its control. Locking the vault or choosing **Quit** cancels pending requests.
 
 Logs, settings outside the vault, notifications, and diagnostics exclude passwords, secrets, import links, and codes. Code generation, search, and QR decoding run locally.
@@ -39,7 +43,11 @@ Logs, settings outside the vault, notifications, and diagnostics exclude passwor
 
 TockPaste copies the code to the clipboard for you to paste manually. On Windows, it requests exclusion from clipboard history and cloud sync. A timer clears the clipboard only if it still contains the copied code. If TockPaste cannot track clipboard changes, it tells you the code will remain until something replaces it. A clipboard manager may save a code before TockPaste clears it.
 
+On Linux and macOS, the copy notification warns that TockPaste does not automatically clear the code. Replace the clipboard contents yourself when finished.
+
 Windows integration uses [clipboard history exclusion formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) and the [clipboard sequence number](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber). TockPaste records the sequence after closing the clipboard. At cleanup it checks both the sequence and the owner window while the clipboard is open.
+
+If opening or clearing the clipboard fails, TockPaste retries while running. On normal exit it retries for up to 250 ms before destroying the owner window. If another application keeps the clipboard busy, Windows cannot confirm the sequence, or the process is forcibly terminated, the code may remain on the clipboard.
 
 ## TOTP and import
 

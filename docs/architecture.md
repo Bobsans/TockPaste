@@ -2,12 +2,15 @@
 
 ## Rust workspace
 
-The workspace contains two packages. The core runs its tests without a window system. The application provides the shared interface and integrates with the host operating system.
+The [workspace](../Cargo.toml) contains three packages that share a version. The default members are `tockpaste-core` and `tockpaste-app`. Run `cargo test --locked --workspace` to include the release builder. The core runs its tests without a window system.
 
 | Package | Responsibilities |
 | --- | --- |
-| `tockpaste-core` | Record model, Base32 and `otpauth://` import, search, TOTP, encryption, vault file I/O, and rules for issuing codes. Tests can pass a fixed time to the code generator |
-| `tockpaste-app` | Settings, quick panel, and clipboard operations. The `platform::windows`, `platform::linux`, and `platform::macos` modules handle desktop integration. Linux and macOS share a clipboard implementation |
+| `tockpaste-core` | Record validation, Base32, OTP URI and Google export parsing, search, TOTP calculation at a supplied time, encryption and vault storage |
+| `tockpaste-app` | Desktop UI, settings, unlock sessions, QR decoding, code selection, timing and clipboard operations. The platform modules integrate with Windows, Linux and macOS |
+| `tockpaste-build` | Private host tool in [tools](../tools/build-release.rs). The `cargo build-release` alias invokes it to build the target executable, remap paths and check the resulting binary |
+
+[Record](../crates/tockpaste-core/src/record.rs) calculates the code and seconds remaining for a given timestamp. The [quick panel](../crates/tockpaste-app/src/app/quick.rs) enforces the request policy and waits for the next period when fewer than three seconds remain. The [view](../crates/tockpaste-app/src/views.rs) resumes that request on a later frame or reports a timeout. Platform code handles copying and, on Windows, conditional clipboard cleanup.
 
 The Windows module registers the global shortcut, manages the tray icon, reports session locks, and handles the clipboard. The app follows the host system’s conventions for its data directory. The core reads the same vault format on every platform and saves through a temporary file in the destination directory. Platform-specific dependencies live in the appropriate `target` sections of `Cargo.toml`.
 

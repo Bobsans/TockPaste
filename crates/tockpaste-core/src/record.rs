@@ -53,6 +53,7 @@ impl Default for Parameters {
 }
 
 #[derive(Clone, Serialize, Deserialize, ZeroizeOnDrop)]
+#[serde(try_from = "StoredRecord")]
 pub struct Record {
     service: String,
     account: String,
@@ -60,6 +61,33 @@ pub struct Record {
     secret: Vec<u8>,
     #[zeroize(skip)]
     parameters: Parameters,
+}
+
+// This type can hold unchecked file data, but cannot issue a code.
+#[derive(Deserialize, ZeroizeOnDrop)]
+pub(crate) struct StoredRecord {
+    service: String,
+    account: String,
+    title: String,
+    secret: Vec<u8>,
+    #[zeroize(skip)]
+    parameters: Parameters,
+}
+
+impl TryFrom<StoredRecord> for Record {
+    type Error = RecordError;
+
+    fn try_from(mut stored: StoredRecord) -> Result<Self, Self::Error> {
+        let record = Self {
+            service: std::mem::take(&mut stored.service),
+            account: std::mem::take(&mut stored.account),
+            title: std::mem::take(&mut stored.title),
+            secret: std::mem::take(&mut stored.secret),
+            parameters: stored.parameters,
+        };
+        record.validate()?;
+        Ok(record)
+    }
 }
 
 #[derive(Debug, Error)]
@@ -298,6 +326,42 @@ pub fn unix_time() -> Result<u64, RecordError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deserialization_enforces_the_record_invariants_before_use() {
+        use serde_json::json;
+        let valid = json!({
+            "service": "Example", "account": "Demo", "title": "",
+            "secret": vec![0; 10],
+            "parameters": {"algorithm": "Sha1", "digits": 6, "period": 30}
+        });
+        for (path, value) in [
+            ("/parameters/period", json!(0)),
+            ("/parameters/period", json!(4)),
+            ("/parameters/period", json!(301)),
+            ("/parameters/digits", json!(7)),
+            ("/parameters/algorithm", json!("Unknown")),
+            ("/service", json!(" ")),
+            ("/account", json!("bad\nname")),
+            ("/title", json!("x".repeat(257))),
+            ("/secret", json!(vec![0; 9])),
+            ("/secret", json!(vec![0; 129])),
+        ] {
+            let mut invalid = valid.clone();
+            *invalid.pointer_mut(path).unwrap() = value;
+            assert!(serde_json::from_value::<Record>(invalid).is_err(), "{path}");
+        }
+        for (period, digits, size) in [(5, 6, 10), (300, 8, 128)] {
+            let mut data = valid.clone();
+            data["parameters"]["period"] = json!(period);
+            data["parameters"]["digits"] = json!(digits);
+            data["secret"] = json!(vec![0; size]);
+            let record: Record = serde_json::from_value(data.clone()).unwrap();
+            assert_eq!(record.remaining(0), period);
+            assert_eq!(record.code_at(0).len(), digits);
+            assert_eq!(serde_json::to_value(&record).unwrap(), data);
+        }
+    }
 
     #[test]
     fn matches_rfc_6238_for_each_algorithm_and_keeps_leading_zero() {

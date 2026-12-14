@@ -3,6 +3,7 @@
 mod app;
 mod camera;
 mod locale;
+mod otp_index;
 mod palette;
 mod platform;
 mod preferences;

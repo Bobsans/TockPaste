@@ -1,24 +1,16 @@
 //! Custom shortcuts for GNOME, Cinnamon and Budgie without a portal binding.
 //! Only an explicit shortcut setup action may change desktop settings.
-use super::Message;
-use std::process::Command;
+use super::{Message, shortcut::Runner};
 
 const LIST: &str = "custom-keybindings";
 const CINNAMON: &str = "org.cinnamon.desktop.keybindings";
 
+#[derive(Clone)]
 pub(super) struct Settings {
     media: String,
     path: String,
     entry: String,
     pub restore: Option<String>,
-}
-
-fn run(args: &[&str]) -> Option<String> {
-    let output = Command::new("gsettings").args(args).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 impl Settings {
@@ -57,14 +49,35 @@ impl Settings {
     }
 
     pub fn detect() -> Option<Self> {
-        let settings = Self::for_desktop(&std::env::var("XDG_CURRENT_DESKTOP").ok()?)?;
-        (run(&["writable", &settings.media, settings.list_key()]).as_deref() == Some("true")
-            && run(&["writable", &settings.entry, "binding"]).as_deref() == Some("true"))
+        Self::detect_with(&Runner::new(Default::default()))
+    }
+
+    pub fn detect_with(runner: &Runner) -> Option<Self> {
+        let mut settings = Self::for_desktop(&std::env::var("XDG_CURRENT_DESKTOP").ok()?)?;
+        if settings.media.starts_with("org.buddiesofbudgie.") {
+            // Budgie 10.9 uses the GNOME settings daemon. Never fall back merely
+            // because the current Budgie schema is read-only.
+            let schemas = runner.run("gsettings", &["list-schemas"])?;
+            if !schemas.lines().any(|name| name == settings.media) {
+                settings = Self::for_desktop("GNOME")?;
+            }
+        }
+        (runner
+            .run(
+                "gsettings",
+                &["writable", &settings.media, settings.list_key()],
+            )
+            .as_deref()
+            == Some("true")
+            && runner
+                .run("gsettings", &["writable", &settings.entry, "binding"])
+                .as_deref()
+                == Some("true"))
         .then_some(settings)
     }
 
-    fn entry_value(&self, key: &str) -> Option<String> {
-        let raw = run(&["get", &self.entry, key])?;
+    fn entry_value(&self, key: &str, runner: &Runner) -> Option<String> {
+        let raw = runner.run("gsettings", &["get", &self.entry, key])?;
         if self.media == CINNAMON && key == "binding" {
             return Some(raw.strip_prefix("['")?.strip_suffix("']")?.to_owned());
         }
@@ -145,42 +158,64 @@ pub(super) fn accelerator(binding: &str) -> Option<String> {
 }
 
 impl Settings {
-    fn assigned(&self, binding: &str) -> bool {
-        let Some(list) = run(&["get", &self.media, self.list_key()]) else {
+    fn assigned(&self, binding: &str, runner: &Runner) -> bool {
+        let Some(list) = runner.run("gsettings", &["get", &self.media, self.list_key()]) else {
             return false;
         };
         self.entries(&list)
             .is_some_and(|p| p.contains(&self.path.as_str()))
-            && self.entry_value("name").as_deref() == Some("TockPaste")
+            && self.entry_value("name", runner).as_deref() == Some("TockPaste")
             && self
-                .entry_value("binding")
+                .entry_value("binding", runner)
                 .is_some_and(|key| Some(key) == accelerator(binding))
     }
 
     pub fn active(&self, binding: &str) -> bool {
-        self.assigned(binding)
+        self.active_with(binding, &Runner::new(Default::default()))
+    }
+
+    pub fn active_with(&self, binding: &str, runner: &Runner) -> bool {
+        self.assigned(binding, runner)
             && self
-                .entry_value("command")
+                .entry_value("command", runner)
                 .is_some_and(|cmd| Some(cmd) == command())
     }
 
     // The compositor still consumes the old accelerator, so it cannot be
     // recorded again. Offer to repair our missing executable on explicit setup.
     pub fn missing_target(&self, binding: &str) -> bool {
-        self.assigned(binding)
-            && self.entry_value("command").is_some_and(|cmd| {
+        self.missing_target_with(binding, &Runner::new(Default::default()))
+    }
+
+    pub fn missing_target_with(&self, binding: &str, runner: &Runner) -> bool {
+        self.assigned(binding, runner)
+            && self.entry_value("command", runner).is_some_and(|cmd| {
                 quick_target(&cmd).is_some_and(|path| matches!(path.try_exists(), Ok(false)))
             })
     }
 
-    pub fn register(&self, binding: &str) -> Result<(), Message> {
+    pub fn register(&self, binding: &str, runner: &Runner) -> Result<(), Message> {
+        let cleanup = std::cell::OnceCell::new();
+        self.register_with(
+            binding,
+            |args| runner.run("gsettings", args),
+            |args| cleanup.get_or_init(Runner::cleanup).run("gsettings", args),
+        )
+    }
+
+    fn register_with(
+        &self,
+        binding: &str,
+        run: impl Fn(&[&str]) -> Option<String>,
+        cleanup: impl Fn(&[&str]) -> Option<String>,
+    ) -> Result<(), Message> {
         let failed = || Message::new("shortcut_register_error");
         let shortcut = accelerator(binding).ok_or_else(failed)?;
         let command = command().ok_or_else(failed)?;
         let list = run(&["get", &self.media, self.list_key()]).ok_or_else(failed)?;
         let mut existing = self.entries(&list).ok_or_else(failed)?;
-        let name = self.entry_value("name").ok_or_else(failed)?;
-        if !name.is_empty() && name != "TockPaste" {
+        let name = run(&["get", &self.entry, "name"]).ok_or_else(failed)?;
+        if name != "''" && name != "'TockPaste'" {
             return Err(failed());
         }
         for path in &existing {
@@ -193,20 +228,19 @@ impl Settings {
                 } else {
                     format!("{}.custom-keybinding:{path}", self.media)
                 };
-                if let Some(other) = run(&["get", &schema, "binding"])
-                    && other.trim_matches(['[', ']']).split(',').any(|other| {
-                        other
-                            .trim()
-                            .trim_matches('\'')
-                            .replace("<Primary>", "<Control>")
-                            .eq_ignore_ascii_case(&shortcut)
-                    })
-                {
+                let other = run(&["get", &schema, "binding"]).ok_or_else(failed)?;
+                if other.trim_matches(['[', ']']).split(',').any(|other| {
+                    other
+                        .trim()
+                        .trim_matches('\'')
+                        .replace("<Primary>", "<Control>")
+                        .eq_ignore_ascii_case(&shortcut)
+                }) {
                     return Err(failed());
                 }
             }
         }
-        // Use argument vectors and quoted GVariant strings, never a shell command.
+        let mut changes = Vec::new();
         for (key, value) in [
             ("name", "TockPaste"),
             ("command", command.as_str()),
@@ -218,31 +252,70 @@ impl Settings {
             } else {
                 value
             };
-            run(&["set", &self.entry, key, &value]).ok_or_else(failed)?;
+            let before = if key == "name" {
+                name.clone()
+            } else {
+                run(&["get", &self.entry, key]).ok_or_else(failed)?
+            };
+            changes.push((self.entry.as_str(), key, before, value));
         }
         let new_entry = !existing.contains(&self.path.as_str());
-        if new_entry || self.media == CINNAMON {
-            if run(&["get", &self.media, self.list_key()]).as_ref() != Some(&list) {
-                return Err(failed());
-            }
-            if new_entry {
-                existing.push(self.path.as_str());
+        if new_entry {
+            existing.push(self.path.as_str());
+        } else if self.media == CINNAMON {
+            // Cinnamon watches the list, not each changed accelerator.
+            if existing.contains(&"__dummy__") {
+                existing.retain(|id| *id != "__dummy__");
             } else {
-                // Cinnamon only watches the list. Toggle its reserved sentinel
-                // so a changed command or accelerator is picked up immediately.
-                if existing.contains(&"__dummy__") {
-                    existing.retain(|id| *id != "__dummy__");
-                } else {
-                    existing.push("__dummy__");
-                }
+                existing.push("__dummy__");
             }
-            let updated = format!("['{}']", existing.join("', '"));
-            run(&["set", &self.media, self.list_key(), &updated]).ok_or_else(failed)?;
         }
-        if !self.active(binding) {
-            return Err(failed());
+        let updated = if new_entry || self.media == CINNAMON {
+            format!("['{}']", existing.join("', '"))
+        } else {
+            list.clone()
+        };
+        changes.push((&self.media, self.list_key(), list, updated));
+
+        let mut written = Vec::new();
+        let applied = changes.iter().all(|(schema, key, before, after)| {
+            if run(&["get", schema, key]).as_ref() != Some(before) {
+                return false;
+            }
+            if before == after {
+                return true;
+            }
+            // Even a timeout can follow a committed write. Check it during recovery.
+            written.push((*schema, *key, before, after));
+            run(&["set", schema, key, after]).is_some()
+        });
+        if applied
+            && changes
+                .iter()
+                .all(|(schema, key, _, after)| run(&["get", schema, key]).as_ref() == Some(after))
+        {
+            return Ok(());
         }
-        Ok(())
+
+        // Restore the list last so Cinnamon picks up the restored fields.
+        let mut restored = true;
+        for (schema, key, before, after) in written {
+            let current = cleanup(&["get", schema, key]);
+            if current.as_ref() == Some(before) {
+                continue;
+            }
+            if current.as_ref() != Some(after)
+                || cleanup(&["set", schema, key, before]).is_none()
+                || cleanup(&["get", schema, key]).as_ref() != Some(before)
+            {
+                restored = false;
+            }
+        }
+        Err(if restored {
+            failed()
+        } else {
+            Message::new("shortcut_partial")
+        })
     }
 }
 
@@ -256,6 +329,86 @@ fn quick_target(cmd: &str) -> Option<&std::path::Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_updates_restore_each_written_field_and_preserve_external_edits() {
+        use std::{
+            cell::{Cell, RefCell},
+            collections::HashMap,
+        };
+        for desktop in ["GNOME", "Cinnamon", "Budgie"] {
+            let settings = Settings::for_desktop(desktop).unwrap();
+            let initial = HashMap::from([
+                ("name".to_owned(), "''".to_owned()),
+                ("command".to_owned(), "'old'".to_owned()),
+                ("binding".to_owned(), "''".to_owned()),
+                (settings.list_key().to_owned(), "@as []".to_owned()),
+            ]);
+            for fail_at in 1..=5 {
+                let values = RefCell::new(initial.clone());
+                let writes = Cell::new(0);
+                let access = |args: &[&str]| {
+                    if args[0] == "get" {
+                        return values.borrow().get(args[2]).cloned();
+                    }
+                    values.borrow_mut().insert(args[2].into(), args[3].into());
+                    Some(String::new())
+                };
+                let run = |args: &[&str]| {
+                    let result = access(args);
+                    if args[0] == "set" {
+                        writes.set(writes.get() + 1);
+                        if writes.get() == fail_at {
+                            return None;
+                        }
+                    } else if fail_at == 5 && writes.get() == 4 {
+                        values
+                            .borrow_mut()
+                            .insert("command".into(), "'user edit'".into());
+                        return None;
+                    }
+                    result
+                };
+                let error = settings
+                    .register_with("Ctrl+Alt+Y", run, access)
+                    .unwrap_err();
+                let mut expected = initial.clone();
+                if fail_at == 5 {
+                    expected.insert("command".into(), "'user edit'".into());
+                    assert_eq!(error, Message::new("shortcut_partial"));
+                } else {
+                    assert_eq!(error, Message::new("shortcut_register_error"));
+                }
+                assert_eq!(*values.borrow(), expected);
+                if fail_at != 5 {
+                    settings
+                        .register_with("Ctrl+Alt+Y", access, access)
+                        .unwrap();
+                    assert!(values.borrow()["binding"].contains("<Control><Alt>y"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GNOME keyfile backend"]
+    fn isolated_gnome_shortcut_roundtrip() {
+        assert_eq!(std::env::var("GSETTINGS_BACKEND").as_deref(), Ok("keyfile"));
+        assert!(
+            std::env::var("XDG_CONFIG_HOME")
+                .unwrap()
+                .starts_with("/tmp/tp-shortcut-")
+        );
+        let settings = Settings::detect().unwrap();
+        for key in ["Ctrl+Alt+Y", "Ctrl+Alt+O"] {
+            settings
+                .register(key, &Runner::new(Default::default()))
+                .unwrap();
+            assert!(settings.active(key));
+        }
+        assert!(!settings.active("Ctrl+Alt+Y"));
+    }
+
     #[test]
     fn repair_only_recognizes_standalone_quick_launches() {
         assert!(quick_target(r#""/old folder/tockpaste" --quick"#).is_some());

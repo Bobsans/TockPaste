@@ -162,10 +162,11 @@ fn capture(gl: std::sync::Arc<glow::Context>) {
                     .get_mut(&egui::ViewportId::ROOT)
                     .unwrap()
                     .native_pixels_per_point = Some(2.);
-                let frame = ctx.run(input, |ctx| {
-                    app.render_main(ctx);
+                let frame = ctx.run_ui(input, |root_ui| {
+                    let ctx = &root_ui.ctx().clone();
+                    app.render_main(root_ui);
                     if app.quick.is_some() {
-                        app.paint_quick(ctx, egui::ViewportClass::Embedded);
+                        app.paint_quick(root_ui, egui::ViewportClass::EmbeddedWindow);
                     }
                     if app.dialog.is_some() {
                         app.render_dialog(ctx);
@@ -205,7 +206,8 @@ fn capture(gl: std::sync::Arc<glow::Context>) {
 struct Finished;
 
 impl eframe::App for Finished {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, root_ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = &root_ui.ctx().clone();
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }

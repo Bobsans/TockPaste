@@ -1,8 +1,9 @@
 //! Explicit shortcut setup for labwc sessions without GlobalShortcuts.
-use super::{Message, gnome};
+use super::{Message, gnome, shortcut::Runner};
 use quick_xml::{Reader, XmlVersion, events::Event};
-use std::{env, fs, io::Write, path::PathBuf, process::Command};
+use std::{env, fs, io::Write, path::PathBuf};
 
+#[derive(Clone)]
 pub(super) struct Settings(PathBuf);
 
 fn key(binding: &str) -> Option<String> {
@@ -129,7 +130,30 @@ impl Settings {
         update(&xml, &command, Some(&key), &key).is_some()
     }
 
-    pub fn register(&self, previous: Option<&str>, binding: &str) -> Result<(), Message> {
+    pub fn register(
+        &self,
+        previous: Option<&str>,
+        binding: &str,
+        runner: &Runner,
+    ) -> Result<(), Message> {
+        self.register_with(previous, binding, |rollback| {
+            let cleanup;
+            let runner = if rollback {
+                cleanup = Runner::cleanup();
+                &cleanup
+            } else {
+                runner
+            };
+            runner.run("labwc", &["--reconfigure"]).is_some()
+        })
+    }
+
+    fn register_with(
+        &self,
+        previous: Option<&str>,
+        binding: &str,
+        reload: impl Fn(bool) -> bool,
+    ) -> Result<(), Message> {
         let failed = || Message::new("shortcut_register_error");
         let key_name = key(binding).ok_or_else(failed)?;
         let command = gnome::command().ok_or_else(failed)?;
@@ -152,30 +176,69 @@ impl Settings {
             .ok_or_else(failed)?;
         let dir = file.parent().ok_or_else(failed)?;
         fs::create_dir_all(dir).map_err(|_| failed())?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| failed())?;
-        tmp.write_all(modified.as_bytes()).map_err(|_| failed())?;
-        if let Some(text) = original {
-            if fs::read_to_string(file).ok() != Some(text) {
-                return Err(failed());
+        let replace = |expected: Option<&str>, content: &str| -> std::io::Result<()> {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            tmp.write_all(content.as_bytes())?;
+            if let Some(expected) = expected {
+                tmp.as_file()
+                    .set_permissions(fs::metadata(file)?.permissions())?;
+                if file.is_symlink() || fs::read_to_string(file)? != expected {
+                    return Err(std::io::Error::other("configuration changed"));
+                }
+                tmp.persist(file)?;
+            } else {
+                tmp.persist_noclobber(file)?;
             }
-            tmp.persist(file).map_err(|_| failed())?;
-        } else {
-            tmp.persist_noclobber(file).map_err(|_| failed())?;
+            Ok(())
+        };
+        replace(original.as_deref(), &modified).map_err(|_| failed())?;
+        if reload(false) && self.active(binding) {
+            return Ok(());
         }
-        if !Command::new("labwc")
-            .arg("--reconfigure")
-            .status()
-            .is_ok_and(|s| s.success())
-        {
-            return Err(failed());
+        let restored = match original {
+            Some(original) => replace(Some(&modified), &original).is_ok(),
+            None => {
+                !file.is_symlink()
+                    && fs::read_to_string(file).ok().as_ref() == Some(&modified)
+                    && fs::remove_file(file).is_ok()
+            }
+        };
+        if !restored || !reload(true) {
+            return Err(Message::new("shortcut_partial"));
         }
-        Ok(())
+        Err(failed())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_reload_restores_the_original_unless_another_writer_changed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings(dir.path().join("rc.xml"));
+        let xml = "<labwc_config><keyboard><!-- keep --></keyboard></labwc_config>";
+        fs::write(&settings.0, xml).unwrap();
+        settings
+            .register_with(None, "Ctrl+Alt+Y", |_| true)
+            .unwrap();
+        let original = fs::read(&settings.0).unwrap();
+        let result = settings.register_with(Some("Ctrl+Alt+Y"), "Ctrl+Alt+O", |rollback| rollback);
+        assert_eq!(result, Err(Message::new("shortcut_register_error")));
+        assert_eq!(fs::read(&settings.0).unwrap(), original);
+        settings
+            .register_with(Some("Ctrl+Alt+Y"), "Ctrl+Alt+O", |_| true)
+            .unwrap();
+        assert!(settings.active("Ctrl+Alt+O"));
+        let result = settings.register_with(Some("Ctrl+Alt+O"), "Ctrl+Alt+Y", |rollback| {
+            assert!(!rollback);
+            fs::write(&settings.0, xml).unwrap();
+            false
+        });
+        assert_eq!(result, Err(Message::new("shortcut_partial")));
+        assert_eq!(fs::read_to_string(&settings.0).unwrap(), xml);
+    }
+
     #[test]
     fn only_replaces_the_owned_keybind_in_a_valid_keyboard_section() {
         let xml = "<labwc_config><keyboard><!-- keep --><default/><keybind key=\"W-q\"/></keyboard></labwc_config>";

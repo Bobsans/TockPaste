@@ -61,16 +61,46 @@ fn rustflags(encoded: Option<String>, plain: &str, paths: &[(String, &str)]) -> 
 fn contains_path(data: &[u8], prefix: &str) -> bool {
     let prefix = prefix.to_ascii_lowercase();
     for spelling in [&prefix, &prefix.replace('\\', "/")] {
-        let wide: Vec<u8> = spelling.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        if memchr::memmem::find(data, &wide).is_some() {
-            return true;
-        }
-        for pos in memchr::memmem::find_iter(data, spelling.as_bytes()) {
+        let Some(&first) = spelling.as_bytes().first() else {
+            return false;
+        };
+        for pos in memchr::memchr2_iter(first, first.to_ascii_uppercase(), data) {
+            if !data[pos..]
+                .get(..spelling.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(spelling.as_bytes()))
+            {
+                continue;
+            }
             // The Linux accessibility bus has an object named "root".
             if spelling == "/root" && data[..pos].ends_with(b"/org/a11y/atspi/accessible") {
                 continue;
             }
             return true;
+        }
+        // A byte in the ASCII uppercase range may be part of a non-ASCII
+        // UTF-16 unit. Fold only complete ASCII units, at either byte alignment.
+        let wide: Vec<_> = spelling.encode_utf16().collect();
+        let low = wide[0] as u8;
+        for pos in memchr::memchr2_iter(low, low.to_ascii_uppercase(), data) {
+            let Some(candidate) = data[pos..].get(..wide.len() * 2) else {
+                continue;
+            };
+            if candidate
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(&wide)
+                .all(|(pair, &expected)| {
+                    let unit = u16::from_le_bytes(*pair);
+                    unit == expected
+                        || (unit <= 0x7f && u16::from(pair[0].to_ascii_lowercase()) == expected)
+                })
+            {
+                return true;
+            }
+        }
+        if !prefix.contains('\\') {
+            break;
         }
     }
     false
@@ -134,8 +164,7 @@ fn main() -> Result<()> {
         "tockpaste"
     };
     let executable = target_dir.join(target).join("release").join(name);
-    let mut data = fs::read(&executable)?;
-    data.make_ascii_lowercase();
+    let data = fs::read(&executable)?;
     for (prefix, _) in paths {
         if contains_path(&data, &prefix) {
             return Err(io::Error::other(format!(
@@ -178,6 +207,28 @@ mod tests {
             .collect();
         assert!(contains_path(&wide, path));
         assert!(!contains_path(b"/cargo/registry/src", path));
+    }
+
+    #[test]
+    fn scans_mixed_case_and_unaligned_unicode_without_folding_non_ascii_units() {
+        let prefix = r"C:\Users\Тест\Работа";
+        for path in [r"c:\UsErS\Тест\Работа", "C:/USERS/Тест/Работа"] {
+            assert!(contains_path(path.as_bytes(), prefix));
+            for offset in 0..=1 {
+                let mut data = vec![0xff; offset];
+                data.extend(path.encode_utf16().flat_map(u16::to_le_bytes));
+                assert!(contains_path(&data, prefix));
+                data.pop();
+                assert!(!contains_path(&data, prefix));
+            }
+        }
+        // U+0441 and U+0461 would collide under byte-wise ASCII folding.
+        let other: Vec<_> = prefix
+            .replace('\u{0441}', "\u{0461}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(!contains_path(&other, prefix));
     }
 
     #[test]

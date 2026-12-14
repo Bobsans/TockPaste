@@ -127,7 +127,8 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let output = ctx.run(input, |ctx| {
+            let output = ctx.run_ui(input, |root_ui| {
+                let ctx = &root_ui.ctx().clone();
                 if restore {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false))
                 }

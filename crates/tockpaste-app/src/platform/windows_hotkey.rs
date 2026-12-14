@@ -48,6 +48,12 @@ impl Shortcut {
             binding
         };
         let key = parse_key(key).ok_or(parse_error)?;
+        // A global shortcut must not intercept normal typing, including Shift+letter.
+        if modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN) == 0
+            && !matches!(key, VK_F1..=VK_F24 | VK_VOLUME_MUTE..=VK_MEDIA_PLAY_PAUSE | VK_PAUSE | VK_PLAY | VK_SNAPSHOT)
+        {
+            return Err(Message::new("shortcut_modifier_required"));
+        }
         Ok(Self { modifiers, key })
     }
 
@@ -373,7 +379,8 @@ impl Chord {
             return None;
         }
         Some(match self.candidate.take() {
-            Some(Candidate::Binding { text, .. }) => Ok(Some(text)),
+            // Validate the final chord so a modifier pressed after the key still counts.
+            Some(Candidate::Binding { text, .. }) => Shortcut::parse(&text).map(|_| Some(text)),
             Some(Candidate::Cancel) => Ok(None),
             Some(Candidate::Invalid(error)) => Err(error),
             None => Err(Message::new("shortcut_need_key")),
@@ -552,8 +559,8 @@ mod tests {
             (" CmdOrCtrl + Option + KeyO ", MOD_CONTROL | MOD_ALT, VK_O),
             ("Command+ArrowLeft", MOD_WIN, VK_LEFT),
             ("ctrl+Digit5", MOD_CONTROL, VK_5),
-            ("shift+num7", MOD_SHIFT, VK_NUMPAD7),
-            ("Shift+NumPadPlus", MOD_SHIFT, VK_ADD),
+            ("ctrl+shift+num7", MOD_CONTROL | MOD_SHIFT, VK_NUMPAD7),
+            ("Alt+NumPadPlus", MOD_ALT, VK_ADD),
             ("Ctrl+NumpadEqual", MOD_CONTROL, VK_E),
             ("AudioVolumeUp", 0, VK_VOLUME_UP),
             ("MediaPause", 0, VK_PAUSE),
@@ -563,6 +570,56 @@ mod tests {
         }
         for binding in ["Ctrl+", "Ctrl++O", "Ctrl+Alt", "Ctrl+O+Shift", "A+B"] {
             assert!(Shortcut::parse(binding).is_err(), "{binding}");
+        }
+    }
+
+    #[test]
+    fn typing_keys_need_a_modifier_in_settings_and_recording() {
+        let error = || Message::new("shortcut_modifier_required");
+        for binding in [
+            "A",
+            "Shift+A",
+            "Space",
+            "shift+num7",
+            "Shift+NumPadPlus",
+            "KeyO",
+            "Digit5",
+            "Comma",
+            "Enter",
+            "Tab",
+        ] {
+            assert_eq!(Shortcut::parse(binding).err(), Some(error()), "{binding}");
+        }
+        for keys in [
+            vec![VK_A],
+            vec![VK_LSHIFT, VK_A],
+            vec![VK_SPACE],
+            vec![VK_5],
+            vec![VK_OEM_PLUS],
+        ] {
+            let mut chord = Chord::default();
+            for &key in &keys {
+                chord.input(key, true);
+            }
+            for key in keys {
+                chord.input(key, false);
+            }
+            assert_eq!(chord.take_result(), Some(Err(error())));
+        }
+        for (keys, expected) in [
+            (vec![VK_F9], "F9"),
+            (vec![VK_LCONTROL, VK_LMENU, VK_Y], "Ctrl+Alt+Y"),
+            (vec![VK_A, VK_RCONTROL], "Ctrl+A"),
+            (vec![VK_VOLUME_UP], "VolumeUp"),
+        ] {
+            let mut chord = Chord::default();
+            for &key in &keys {
+                chord.input(key, true);
+            }
+            for key in keys {
+                chord.input(key, false);
+            }
+            assert_eq!(chord.take_result(), Some(Ok(Some(expected.into()))));
         }
     }
 

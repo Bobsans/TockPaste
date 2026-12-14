@@ -52,9 +52,28 @@ use super::windows_tray::{TrayIcon, set_taskbar_icon};
 const CF_UNICODETEXT: u32 = 13;
 const WTS_SESSION_LOCK: WPARAM = 7;
 const CLIPBOARD_TIMER: usize = 1;
+const SESSION_RETRY_TIMER: usize = 2;
+const SESSION_RETRY_DELAY: Duration = Duration::from_secs(5);
 const EVENT_WINDOW_CLASS: PCWSTR = w!("TockPasteEvents");
 const OPEN_EXISTING: u32 = WM_APP + 2;
-static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
+
+enum SessionWatch {
+    Detached,
+    Pending(Instant),
+    Registered,
+}
+
+impl SessionWatch {
+    fn refresh(&mut self, now: Instant, register: impl FnOnce() -> bool) {
+        if matches!(self, Self::Pending(at) if now >= *at) {
+            *self = if register() {
+                Self::Registered
+            } else {
+                Self::Pending(now + SESSION_RETRY_DELAY)
+            };
+        }
+    }
+}
 
 #[cfg(all(test, feature = "store-tools"))]
 #[path = "../../../../tools/windows/msix_tests.rs"]
@@ -111,6 +130,7 @@ pub struct Platform {
     capture: Option<Capture>,
     tray: Option<TrayIcon>,
     event_window: Option<EventWindow>,
+    session_watch: SessionWatch,
     copied: Option<(u32, Instant)>,
     wake: Arc<Wake>,
 }
@@ -124,11 +144,13 @@ impl Platform {
             capture: None,
             tray: None,
             event_window: None,
+            session_watch: SessionWatch::Detached,
             copied: None,
             wake: Arc::new(Wake {
                 ctx: ctx.clone(),
                 main_window: AtomicIsize::new(0),
                 open_requested: AtomicBool::new(false),
+                session_locked: AtomicBool::new(false),
                 clipboard_timer_elapsed: AtomicBool::new(false),
                 hotkey_pressed: AtomicU32::new(0),
             }),
@@ -144,13 +166,54 @@ impl Platform {
             preferences.palette,
         );
         platform.event_window = EventWindow::new(platform.wake.clone());
+        platform.session_watch = SessionWatch::Pending(Instant::now());
+        platform.refresh_session_watch();
         if let Err(error) = platform.set_hotkey(&preferences.hotkey) {
             platform.hotkey_error = Some(error);
         }
         platform
     }
 
+    pub fn session_lock_unavailable(&self) -> bool {
+        matches!(self.session_watch, SessionWatch::Pending(_))
+    }
+
+    fn refresh_session_watch(&mut self) {
+        let Some(window) = &self.event_window else {
+            return;
+        };
+        self.session_watch.refresh(Instant::now(), || {
+            // Login may precede the WTS service. A native timer also wakes a hidden app.
+            unsafe {
+                if WTSRegisterSessionNotification(window.handle, NOTIFY_FOR_THIS_SESSION) != 0 {
+                    KillTimer(window.handle, SESSION_RETRY_TIMER);
+                    return true;
+                }
+                if SetTimer(
+                    window.handle,
+                    SESSION_RETRY_TIMER,
+                    SESSION_RETRY_DELAY.as_millis() as u32,
+                    None,
+                ) == 0
+                {
+                    // Retry on the next poll even if neither wake mechanism is available.
+                    let wake = Arc::downgrade(&window.wake);
+                    let _ = std::thread::Builder::new()
+                        .name("session-retry".into())
+                        .spawn(move || {
+                            std::thread::sleep(SESSION_RETRY_DELAY);
+                            if let Some(wake) = wake.upgrade() {
+                                wake.request();
+                            }
+                        });
+                }
+            }
+            false
+        });
+    }
+
     pub fn poll(&mut self) -> Vec<Command> {
+        self.refresh_session_watch();
         let timer_elapsed = self
             .wake
             .clipboard_timer_elapsed
@@ -166,7 +229,7 @@ impl Platform {
             }
         }
         let mut commands = Vec::new();
-        if SESSION_LOCKED.swap(false, Ordering::Relaxed) {
+        if self.wake.session_locked.swap(false, Ordering::Relaxed) {
             commands.push(Command::Lock);
         }
         if self.wake.open_requested.swap(false, Ordering::Relaxed) {
@@ -360,19 +423,62 @@ impl Platform {
         let Some(window) = &self.event_window else {
             return;
         };
-        let Ok(_clipboard) = ClipboardGuard::open(window.handle) else {
-            let retry = Duration::from_millis(250);
-            self.copied = Some((sequence, Instant::now() + retry));
-            window.start_clipboard_timer(retry);
-            return;
-        };
-        window.stop_clipboard_timer();
-        // Check the sequence with the clipboard open so a newer copy cannot be erased.
-        if unsafe {
-            GetClipboardOwner() == window.handle && GetClipboardSequenceNumber() == sequence
-        } {
-            unsafe { EmptyClipboard() };
+        match try_clear_copy(window.handle, sequence) {
+            Cleanup::Done => window.stop_clipboard_timer(),
+            Cleanup::Retry => {
+                let retry = Duration::from_millis(250);
+                self.copied = Some((sequence, Instant::now() + retry));
+                window.start_clipboard_timer(retry);
+            }
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Cleanup {
+    Done,
+    Retry,
+}
+
+fn clear_if_current(
+    expected: u32,
+    owned: bool,
+    actual: u32,
+    empty: impl FnOnce() -> bool,
+) -> Cleanup {
+    if !owned || (actual != 0 && actual != expected) {
+        return Cleanup::Done;
+    }
+    if actual == 0 || !empty() {
+        return Cleanup::Retry;
+    }
+    Cleanup::Done
+}
+
+fn try_clear_copy(owner: HWND, sequence: u32) -> Cleanup {
+    let Ok(_clipboard) = ClipboardGuard::open(owner) else {
+        return Cleanup::Retry;
+    };
+    // Keep the clipboard open across both checks and the attempted clear.
+    unsafe {
+        clear_if_current(
+            sequence,
+            GetClipboardOwner() == owner,
+            GetClipboardSequenceNumber(),
+            || EmptyClipboard() != 0,
+        )
+    }
+}
+
+fn finish_clipboard_cleanup(budget: Duration, mut attempt: impl FnMut() -> Cleanup) {
+    // The event loop is stopping. A timer would never fire after DestroyWindow.
+    let deadline = Instant::now() + budget;
+    while attempt() == Cleanup::Retry {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(25)));
     }
 }
 
@@ -380,6 +486,7 @@ pub(super) struct Wake {
     ctx: super::UiContext,
     main_window: AtomicIsize,
     open_requested: AtomicBool,
+    session_locked: AtomicBool,
     clipboard_timer_elapsed: AtomicBool,
     hotkey_pressed: AtomicU32,
 }
@@ -397,10 +504,28 @@ impl Wake {
 
 impl Drop for Platform {
     fn drop(&mut self) {
+        if let Some(window) = &self.event_window {
+            unsafe {
+                match self.session_watch {
+                    SessionWatch::Registered => {
+                        WTSUnRegisterSessionNotification(window.handle);
+                    }
+                    SessionWatch::Pending(_) => {
+                        KillTimer(window.handle, SESSION_RETRY_TIMER);
+                    }
+                    SessionWatch::Detached => {}
+                }
+            }
+        }
         if let (Some(shortcut), Some(window)) = (self.hotkey, &self.event_window) {
             shortcut.unregister(window.handle);
         }
-        self.clear_copy();
+        if let (Some((sequence, _)), Some(window)) = (self.copied.take(), &self.event_window) {
+            window.stop_clipboard_timer();
+            finish_clipboard_cleanup(Duration::from_millis(250), || {
+                try_clear_copy(window.handle, sequence)
+            });
+        }
     }
 }
 
@@ -447,7 +572,6 @@ impl EventWindow {
                 clipboard_timer_armed: Cell::new(false),
             };
             SetWindowLongPtrW(window, GWLP_USERDATA, Arc::as_ptr(&owner.wake) as isize);
-            WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
             Some(owner)
         }
     }
@@ -489,16 +613,18 @@ unsafe extern "system" fn window_proc(
     data: LPARAM,
 ) -> LRESULT {
     let locked = message == WM_WTSSESSION_CHANGE && parameter == WTS_SESSION_LOCK;
-    if locked {
-        SESSION_LOCKED.store(true, Ordering::Relaxed);
-    }
     let open_requested = message == OPEN_EXISTING;
     let clipboard_timer_elapsed = message == WM_TIMER && parameter == CLIPBOARD_TIMER;
-    if open_requested || locked || clipboard_timer_elapsed || message == WM_HOTKEY {
+    let session_retry = message == WM_TIMER && parameter == SESSION_RETRY_TIMER;
+    if open_requested || locked || clipboard_timer_elapsed || session_retry || message == WM_HOTKEY
+    {
         // The EventWindow keeps this pointer alive until messages are disconnected.
         if let Some(wake) =
             unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Wake).as_ref() }
         {
+            if locked {
+                wake.session_locked.store(true, Ordering::Relaxed);
+            }
             if open_requested {
                 wake.open_requested.store(true, Ordering::Relaxed);
             }
@@ -521,7 +647,6 @@ impl Drop for EventWindow {
         self.stop_clipboard_timer();
         unsafe {
             SetWindowLongPtrW(self.handle, GWLP_USERDATA, 0);
-            WTSUnRegisterSessionNotification(self.handle);
             DestroyWindow(self.handle);
         }
     }
@@ -591,6 +716,124 @@ fn register_format(name: &str) -> Result<u32, Message> {
     } else {
         Ok(format)
     }
+}
+
+#[test]
+fn clipboard_shutdown_retries_busy_and_failed_clears_but_preserves_new_data() {
+    let mut attempts = 0;
+    finish_clipboard_cleanup(Duration::from_secs(2), || {
+        attempts += 1;
+        match attempts {
+            1 => Cleanup::Retry,
+            2 => clear_if_current(12, true, 12, || false),
+            3 => clear_if_current(12, true, 12, || true),
+            _ => panic!("retry after success"),
+        }
+    });
+    assert_eq!(attempts, 3);
+    for (owned, actual) in [(false, 12), (true, 13)] {
+        assert_eq!(
+            clear_if_current(12, owned, actual, || panic!("new clipboard")),
+            Cleanup::Done
+        );
+    }
+    assert_eq!(
+        clear_if_current(12, true, 0, || panic!("unknown sequence")),
+        Cleanup::Retry
+    );
+    let mut attempts = 0;
+    finish_clipboard_cleanup(Duration::ZERO, || {
+        attempts += 1;
+        Cleanup::Retry
+    });
+    assert_eq!(attempts, 1);
+}
+
+#[test]
+fn session_watch_retries_after_startup_failure_and_forwards_lock() {
+    let ctx = egui::Context::default();
+    let mut platform = Platform::detached(&super::UiContext::from(&ctx));
+    let now = Instant::now();
+    platform.session_watch = SessionWatch::Pending(now);
+    platform.session_watch.refresh(now, || false);
+    assert!(platform.session_lock_unavailable());
+    platform
+        .session_watch
+        .refresh(now, || panic!("retried too soon"));
+    platform
+        .session_watch
+        .refresh(now + SESSION_RETRY_DELAY, || true);
+    assert!(!platform.session_lock_unavailable());
+    platform
+        .session_watch
+        .refresh(now + SESSION_RETRY_DELAY * 2, || panic!("registered twice"));
+    platform.wake.session_locked.store(true, Ordering::Relaxed);
+    assert!(matches!(platform.poll().as_slice(), [Command::Lock]));
+    assert!(platform.poll().is_empty());
+}
+
+#[test]
+fn invalid_shortcut_does_not_replace_the_previous_binding() {
+    let ctx = egui::Context::default();
+    let mut platform = Platform::detached(&super::UiContext::from(&ctx));
+    let previous = Shortcut::parse("Ctrl+Alt+Y").unwrap();
+    platform.hotkey = Some(previous);
+    assert_eq!(
+        platform.set_hotkey("A"),
+        Err(Message::new("shortcut_modifier_required"))
+    );
+    assert!(platform.hotkey == Some(previous));
+}
+
+#[test]
+#[ignore = "waits for the user to lock their interactive Windows session"]
+fn interactive_session_lock() {
+    use crate::app::TockPaste;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    };
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.tockpaste");
+    let mut app = TockPaste::new(
+        &ctx,
+        Preferences {
+            last_file: Some(path.clone()),
+            show_tray_icon: false,
+            hotkey: String::new(),
+            ..Default::default()
+        },
+    );
+    app.dialog = None;
+    app.vault = Some(
+        tockpaste_core::Vault::create(&path, "temporary local test", dir.path().join("locks"))
+            .unwrap(),
+    );
+    assert!(!app.platform.session_lock_unavailable());
+    println!("Waiting for Windows session lock");
+    let until = Instant::now() + Duration::from_secs(180);
+    while Instant::now() < until {
+        let mut msg = MSG::default();
+        // SAFETY: this test owns the event window and pumps only its own thread's queue.
+        unsafe {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if app
+            .platform
+            .poll()
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Lock))
+        {
+            app.lock();
+            assert!(app.vault.is_none() && app.dialog.is_none() && app.quick.is_none());
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    panic!("No Windows lock event within three minutes");
 }
 
 #[test]

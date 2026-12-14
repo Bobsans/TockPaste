@@ -33,9 +33,11 @@ listings.csv
 # Local vaults, backups and lock files
 *.tockpaste
 *.tockpaste.lock
+*.tockpaste.write-lock
 *.tockpaste.bak
 *.tockpaste.tmp
 preferences.json
+preferences-recovery-*.json
 /hello/
 
 # Editor and OS files
