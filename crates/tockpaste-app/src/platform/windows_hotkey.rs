@@ -159,7 +159,7 @@ impl HookWorker {
         let (ready, response) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("hotkey-capture".into())
-            .spawn(move || hook_thread(recording, ready))
+            .spawn(move || hook_thread(recording, &ready))
             .ok()?;
         match response.recv() {
             Ok(Some(thread_id)) => Some(Self {
@@ -184,7 +184,7 @@ impl Drop for HookWorker {
     }
 }
 
-fn hook_thread(recording: Arc<Mutex<Recording>>, ready: mpsc::SyncSender<Option<u32>>) {
+fn hook_thread(recording: Arc<Mutex<Recording>>, ready: &mpsc::SyncSender<Option<u32>>) {
     let mut message = MSG::default();
     // The low-level keyboard hook needs a dedicated, responsive message queue.
     unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE) };

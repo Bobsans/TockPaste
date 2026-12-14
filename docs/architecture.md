@@ -16,7 +16,7 @@ The Windows module registers the global shortcut, manages the tray icon, reports
 
 ## Interface and dependencies
 
-The native interface uses `egui` with `eframe`, the `glow` renderer, and `accesskit` for accessibility. On Windows, the event loop waits for input or repaint requests while idle. Countdowns request a repaint at the next second boundary. Shortcut events, tray actions, and completed background tasks request their own repaints. See the [eframe documentation](https://docs.rs/eframe/latest/eframe/) and [Cargo features](https://docs.rs/crate/eframe/latest/features).
+The native interface uses `egui` with `eframe` and `accesskit` for accessibility. Windows uses `wgpu` with Direct3D 12 and a DirectComposition surface per window. Linux and macOS use `glow`. On Windows, the event loop waits for input or repaint requests while idle. Countdowns request a repaint at the next second boundary. Shortcut events, tray actions, and completed background tasks request their own repaints. See the [eframe documentation](https://docs.rs/eframe/latest/eframe/) and [Cargo features](https://docs.rs/crate/eframe/latest/features).
 
 - **Core.** The cryptography and TOTP dependencies are `argon2`, `aes-gcm`, `getrandom`, `zeroize`, and `totp-rs`. The app reads QR codes from files and cameras.
 - **Windows.** Win32 APIs handle global shortcuts, session events, the tray icon, and the clipboard. See [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw).

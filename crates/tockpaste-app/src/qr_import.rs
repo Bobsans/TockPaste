@@ -153,7 +153,7 @@ impl QrImport {
         if let Err(message) = result.and_then(|codes| self.add_codes(&codes)) {
             self.errors.push(
                 Message::new("qr_image_error")
-                    .with("index", index)
+                    .with("index", index.to_string())
                     .with_detail(message),
             );
         }
@@ -284,7 +284,7 @@ pub fn decode_qr_image(path: &Path) -> Result<Vec<Zeroizing<String>>, Message> {
     let image = reader
         .decode()
         .map_err(|_| Message::new("qr_image_read_error"))?;
-    Ok(decode_qr_with_fallback(&image.into_luma8()))
+    Ok(QrDecoder::default().decode(image.into_luma8(), false))
 }
 
 pub fn decode_qr(image: GrayImage) -> Vec<Zeroizing<String>> {
@@ -296,36 +296,48 @@ pub fn decode_qr(image: GrayImage) -> Vec<Zeroizing<String>> {
         .collect()
 }
 
-pub fn decode_camera_qr(image: GrayImage) -> Vec<Zeroizing<String>> {
-    let codes = decode_qr_with_fallback(&image);
-    if !codes.is_empty() {
-        return codes;
+#[derive(Default)]
+pub(crate) struct QrDecoder {
+    quirc: quircs::Quirc,
+    scratch: GrayImage,
+}
+
+impl QrDecoder {
+    pub fn decode_camera(&mut self, image: GrayImage) -> Vec<Zeroizing<String>> {
+        self.decode(image, true)
     }
 
-    for kernel in [
-        [0., -2., 0., -2., 9., -2., 0., -2., 0.],
-        [0., -1., 0., -1., 5., -1., 0., -1., 0.],
-    ] {
-        let sharpened = image::imageops::filter3x3(&image, &kernel);
-        let codes = decode_qr(sharpened);
+    fn decode(&mut self, image: GrayImage, camera: bool) -> Vec<Zeroizing<String>> {
+        let (width, height) = image.dimensions();
+        if width.min(height) < 21 {
+            return Vec::new();
+        }
+        // Run the read-only decoder first. rqrr takes ownership and overwrites its input.
+        let codes = decode_with_quirc(&mut self.quirc, &image);
         if !codes.is_empty() {
             return codes;
         }
+        if self.scratch.dimensions() != image.dimensions() {
+            self.scratch = GrayImage::new(width, height);
+        }
+        local_contrast(&image, &mut self.scratch);
+        let codes = decode_with_quirc(&mut self.quirc, &self.scratch);
+        if !codes.is_empty() {
+            return codes;
+        }
+        if camera {
+            for kernel in [
+                [0., -2., 0., -2., 9., -2., 0., -2., 0.],
+                [0., -1., 0., -1., 5., -1., 0., -1., 0.],
+            ] {
+                let codes = decode_qr(image::imageops::filter3x3(&image, &kernel));
+                if !codes.is_empty() {
+                    return codes;
+                }
+            }
+        }
+        decode_qr(image)
     }
-    Vec::new()
-}
-
-fn decode_qr_with_fallback(image: &GrayImage) -> Vec<Zeroizing<String>> {
-    let codes = decode_qr(image.clone());
-    if !codes.is_empty() {
-        return codes;
-    }
-    let mut decoder = quircs::Quirc::default();
-    let codes = decode_with_quirc(&mut decoder, image);
-    if !codes.is_empty() || image.width().min(image.height()) < 21 {
-        return codes;
-    }
-    decode_with_quirc(&mut decoder, &local_contrast(image))
 }
 
 fn decode_with_quirc(decoder: &mut quircs::Quirc, image: &GrayImage) -> Vec<Zeroizing<String>> {
@@ -337,25 +349,35 @@ fn decode_with_quirc(decoder: &mut quircs::Quirc, image: &GrayImage) -> Vec<Zero
         )
         .flatten()
         .filter_map(|code| {
-            let bytes = Zeroizing::new(code.decode().ok()?.payload);
-            Some(Zeroizing::new(std::str::from_utf8(&bytes).ok()?.to_owned()))
+            let bytes = code.decode().ok()?.payload;
+            match String::from_utf8(bytes) {
+                Ok(text) => Some(Zeroizing::new(text)),
+                Err(error) => {
+                    drop(Zeroizing::new(error.into_bytes()));
+                    None
+                }
+            }
         })
         .collect()
 }
 
 // Enhance module boundaries on defocused images without amplifying a uniform
 // background. Four pixels span the narrow modules in small camera previews.
-fn local_contrast(image: &GrayImage) -> GrayImage {
+fn local_contrast(image: &GrayImage, output: &mut GrayImage) {
     const RADIUS: usize = 4;
-    let mut result = image.clone();
     let width = image.width() as usize;
     let height = image.height() as usize;
     let pixels = image.as_raw();
-    let output = result.as_mut();
+    let output = output.as_mut();
     let vertical = RADIUS * width;
-    for y in RADIUS..height.saturating_sub(RADIUS) {
-        for x in RADIUS..width.saturating_sub(RADIUS) {
-            let i = y * width + x;
+    let bottom = (height - RADIUS) * width;
+    output[..vertical].copy_from_slice(&pixels[..vertical]);
+    output[bottom..].copy_from_slice(&pixels[bottom..]);
+    for row in (vertical..bottom).step_by(width) {
+        let end = row + width;
+        output[row..row + RADIUS].copy_from_slice(&pixels[row..row + RADIUS]);
+        output[end - RADIUS..end].copy_from_slice(&pixels[end - RADIUS..end]);
+        for i in row + RADIUS..end - RADIUS {
             let neighbors = i16::from(pixels[i - RADIUS])
                 + i16::from(pixels[i + RADIUS])
                 + i16::from(pixels[i - vertical])
@@ -364,7 +386,6 @@ fn local_contrast(image: &GrayImage) -> GrayImage {
             output[i] = (128 + 3 * detail).clamp(0, 255) as u8;
         }
     }
-    result
 }
 
 #[cfg(test)]
@@ -421,7 +442,7 @@ mod tests {
         assert_eq!(
             import.errors,
             [Message::new("qr_image_error")
-                .with("index", 2)
+                .with("index", 2.to_string())
                 .with_detail(Message::new("qr_image_read_error"))]
         );
         assert!(!import.can_submit(7));
@@ -472,6 +493,25 @@ mod tests {
     }
 
     #[test]
+    fn camera_reuses_contrast_buffer_and_refreshes_edges_on_resize() {
+        let mut decoder = QrDecoder::default();
+        let blank = |width, value| GrayImage::from_pixel(width, 48, Luma([value]));
+        assert!(decoder.decode_camera(blank(64, 30)).is_empty());
+        let buffer = decoder.scratch.as_ptr();
+        assert!(decoder.decode_camera(blank(64, 80)).is_empty());
+        assert_eq!(buffer, decoder.scratch.as_ptr());
+        assert_eq!(decoder.scratch.get_pixel(63, 24)[0], 80);
+        assert_eq!(decoder.scratch.get_pixel(32, 24)[0], 128);
+        assert!(decoder.decode_camera(blank(72, 90)).is_empty());
+        assert_eq!(decoder.scratch.dimensions(), (72, 48));
+        assert_eq!(decoder.scratch.get_pixel(71, 47)[0], 90);
+        assert_eq!(
+            decoder.decode_camera(image_for(GOOGLE_PART_1))[0].as_str(),
+            GOOGLE_PART_1
+        );
+    }
+
+    #[test]
     fn camera_recovers_blurred_google_export_qr() {
         use image::imageops;
 
@@ -487,7 +527,9 @@ mod tests {
             assert!(decode_qr(frame.clone()).is_empty());
 
             let mut import = QrImport::default();
-            import.add_codes(&decode_camera_qr(frame)).unwrap();
+            import
+                .add_codes(&QrDecoder::default().decode_camera(frame))
+                .unwrap();
             assert_eq!(import.records[0].code_at(59).as_str(), "46119246");
         }
     }
@@ -507,12 +549,17 @@ mod tests {
             image::imageops::replace(&mut scene, &qr, 83, 71);
             let image = image::imageops::blur(&scene, sigma);
             assert!(
-                decode_qr_with_fallback(&image)
+                QrDecoder::default()
+                    .decode(image, false)
                     .iter()
                     .any(|code| code.as_str() == text)
             );
         }
-        assert!(decode_qr_with_fallback(&GrayImage::new(1, 1)).is_empty());
+        assert!(
+            QrDecoder::default()
+                .decode(GrayImage::new(1, 1), false)
+                .is_empty()
+        );
     }
 
     #[test]

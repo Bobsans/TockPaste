@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use tockpaste_core::{MAX_RECORDS, Record, StorageError};
@@ -24,11 +25,11 @@ impl OtpIndex {
 
     pub fn should_append(
         &mut self,
-        records: &[Record],
+        records: &[impl Borrow<Record>],
         candidate: &Record,
     ) -> Result<bool, StorageError> {
         for (offset, record) in records[self.indexed..].iter().enumerate() {
-            let key = self.key(record);
+            let key = self.key(record.borrow());
             self.buckets
                 .entry(key)
                 .or_default()
@@ -38,7 +39,11 @@ impl OtpIndex {
         if self
             .buckets
             .get(&self.key(candidate))
-            .is_some_and(|indices| indices.iter().any(|&i| records[i].same_otp(candidate)))
+            .is_some_and(|indices| {
+                indices
+                    .iter()
+                    .any(|&i| records[i].borrow().same_otp(candidate))
+            })
         {
             return Ok(false);
         }

@@ -37,6 +37,22 @@ pub(crate) fn direct_repaint() -> bool {
 #[cfg(windows)]
 pub use windows::{Platform, SingleInstance};
 
+#[cfg(windows)]
+pub fn is_packaged() -> std::io::Result<bool> {
+    use windows_sys::Win32::{
+        Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER},
+        Storage::Packaging::Appx::GetCurrentPackageFullName,
+    };
+
+    let mut length = 0;
+    // SAFETY: A null buffer and zero capacity query only the required length.
+    match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
+        APPMODEL_ERROR_NO_PACKAGE => Ok(false),
+        ERROR_INSUFFICIENT_BUFFER => Ok(true),
+        error => Err(std::io::Error::from_raw_os_error(error as i32)),
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Command {
     #[cfg(windows)]
@@ -49,7 +65,6 @@ pub enum Command {
     ShortcutUpdated,
     Quick,
     Lock,
-    About,
     Exit,
 }
 

@@ -44,15 +44,15 @@ Scanning the same part again is safe. If two QR codes claim the same export part
 
 ## Appearance and licenses
 
-In **Settings → Application**, choose **System**, **Light**, or **Dark**. You can independently select Sand (the default), Orbit, Layers, Spark, or Graphite. In dark mode, Graphite combines a nearly black background with silver accents. The colors and hourglass icons in the window and tray update immediately and persist across restarts. The executable’s icon stays Sand.
+In **Settings → Interface**, choose **System**, **Light**, or **Dark**. You can independently select Sand (the default), Orbit, Layers, Spark, or Graphite. In dark mode, Graphite combines a nearly black background with silver accents. The colors and hourglass icons in the window and tray update immediately and persist across restarts. The executable’s icon stays Sand.
 
 On Windows systems with Acrylic, **Transparency** ranges from 0% to 46% and defaults to 20%. At 0% the background is opaque. The record card and input forms always stay opaque. If Acrylic is unavailable, TockPaste uses a solid background.
 
-**About → Licenses** lists the licenses for TockPaste, Lucide icons, bundled fonts, and libraries for your platform. Search by component name or license, then select and copy text offline. Service icons use colored initials generated locally.
+**Settings → About → Licenses** lists the licenses for TockPaste, Lucide icons, bundled fonts, and libraries for your platform. Search by component name or license, then select and copy text offline. Service icons use colored initials generated locally.
 
 ## Shortcuts and system tray
 
-On Windows, macOS, and Linux with X11, click the shortcut under **Settings → Application → Quick access**, press the new keys, and release them to save. Press `Esc` to cancel. On Wayland, the desktop manages the shortcut. When the portal does not grant a binding on GNOME or Budgie, **Set shortcut** lets you record a custom shortcut in that desktop. It runs the current executable with `--quick`. Repeat setup after moving the executable. On other desktops you can bind `/full/path/to/tockpaste --quick` manually.
+On Windows, macOS, and Linux with X11, click the shortcut under **Settings → Quick access**, press the new keys, and release them to save. Press `Esc` to cancel. On Wayland, the desktop manages the shortcut. When the portal does not grant a binding on GNOME or Budgie, **Set shortcut** lets you record a custom shortcut in that desktop. It runs the current executable with `--quick`. Repeat setup after moving the executable. On other desktops you can bind `/full/path/to/tockpaste --quick` manually.
 
 **Show icon in system tray** is on by default. Changes apply immediately and persist across restarts.
 
@@ -66,11 +66,11 @@ On Linux, turning on background startup may prompt you to replace a customized X
   Closing the window keeps the current unlock session. **Lock** protects the vault immediately. To end the process, click the vault name (or **File**) and choose **Quit**. If the app has exited, running `tockpaste --quick` starts directly in the quick panel. A locked vault or per-request access mode still requires an unlock there.
 - **macOS.** The icon appears in the menu bar. With the icon enabled, closing the main window leaves the app running without a Dock icon. If the menu is unavailable and the shortcut cannot be registered at login, the background launch exits. Open TockPaste normally to choose another shortcut or enable the menu icon.
 
-The tray menu lets you open the main window, go straight to **Settings**, view **About**, or **Quit**. **Lock** appears when the vault is unlocked. Linux and macOS also offer **Quick panel**. On Windows, use the up and down arrows to select an action, `Enter` to run it, and `Esc` to close the menu. Windows uses the system menu in high contrast mode.
+The tray menu lets you open the main window, go straight to **Settings**, or **Quit**. **Lock** appears when the vault is unlocked. Linux and macOS also offer **Quick panel**. On Windows, use the up and down arrows to select an action, `Enter` to run it, and `Esc` to close the menu. Windows uses the system menu in high contrast mode.
 
 ## Language
 
-Under **Settings → Application → Language**, choose one of the 15 built-in languages or a translation you installed. **Auto** selects the first supported language in the operating system’s preference list and falls back to English. See [supported languages and custom translations](../README.md#languages).
+Under **Settings → Interface → Language**, choose one of the 15 built-in languages or a translation you installed. **Auto** selects the first supported language in the operating system’s preference list and falls back to English. See [supported languages and custom translations](../README.md#languages).
 
 ## Settings recovery
 
@@ -80,7 +80,7 @@ If the file cannot be read or exceeds 32 KiB, settings changes only affect the c
 
 ## Master password
 
-With a vault open, go to **Settings → Security** to change the master password or require a separate unlock for each code. On Windows, you can also enable Windows Hello here. Turning off the per-code requirement needs the master password for the current vault, even when Windows Hello is enabled. Canceling the prompt leaves the requirement in place. Select **Done** to return to the records.
+With a vault open, go to **Settings → Security** to change the master password or require a separate unlock for each code. On Windows, you can also enable Windows Hello here. Turning off the per-code requirement needs the master password for the current vault, even when Windows Hello is enabled. Canceling the prompt leaves the requirement in place. Use the back arrow in the title bar to return to the records.
 
 | Mode | At startup | When requesting a code |
 | --- | --- | --- |

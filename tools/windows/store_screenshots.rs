@@ -62,6 +62,7 @@ fn capture(gl: std::sync::Arc<glow::Context>) {
     app.waiting_for_main = false;
     app.vault = Some(vault);
     app.autostart = Some(Ok(false));
+    app.updates = None;
     app.try_dialog_hello = false;
     let mut painter = egui_glow::Painter::new(gl.clone(), "", None, false).unwrap();
     // SAFETY: The eframe OpenGL context is current throughout this callback.

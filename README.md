@@ -44,11 +44,17 @@ On any platform, click the magnifying glass in the title bar to open the quick p
 
 ### Start at login
 
-Turn on **Settings → Application → Start in the background at login** to launch TockPaste when you sign in. The vault stays locked. Open TockPaste or use the quick panel shortcut when you need a code. Only then will TockPaste ask for your password or Windows Hello. If you move the executable, turn the option on again from its new location.
+Turn on **Settings → Quick access → Start in the background at login** to launch TockPaste when you sign in. The vault stays locked. Open TockPaste or use the quick panel shortcut when you need a code. Only then will TockPaste ask for your password or Windows Hello. If you move the executable, turn the option on again from its new location.
+
+### Updates
+
+The portable app checks [GitHub Releases](https://github.com/Bobsans/TockPaste/releases) for a newer stable version when the interface starts and every 24 hours while running. Follow the link in the main window to review the release and download it yourself. Dismissing the notice keeps the link in **Settings → About**.
+
+Turn off **Settings → About → Check GitHub for updates automatically** to prevent background requests. You can still use **Settings → About → Check for updates**. Microsoft Store installations rely on the Store for updates and skip GitHub checks entirely.
 
 ### Linux shortcuts and system tray
 
-On Wayland, confirm the shortcut in the system dialog. If the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) does not assign a shortcut, GNOME and Budgie users can choose **Settings → Application → Quick access → Set shortcut**. Recording a combination creates a custom shortcut for the current executable in that desktop. If you move the app, record the shortcut again. Other desktops can bind `/full/path/to/tockpaste --quick` manually.
+On Wayland, confirm the shortcut in the system dialog. If the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) does not assign a shortcut, GNOME and Budgie users can choose **Settings → Quick access → Set shortcut**. Recording a combination creates a custom shortcut for the current executable in that desktop. If you move the app, record the shortcut again. Other desktops can bind `/full/path/to/tockpaste --quick` manually.
 
 Extract the entire Linux archive and keep `tockpaste-libs` next to the executable. TockPaste registers a per-user desktop launcher so the dock shows the app name and icon. On X11 and XWayland, only the main window appears in the dock. The quick panel does not add a dock icon.
 
@@ -85,11 +91,11 @@ TockPaste stores your records in an encrypted file on your computer. It derives 
   <img src="crates/tockpaste-app/assets/tockpaste-graphite.png" alt="Graphite" width="44">
 </p>
 
-In **Settings → Application**, choose the light, dark, or system theme. Pick a palette independently of the theme. Sand, Orbit, Layers, Spark, and Graphite each update the colors and hourglass icon immediately. On Windows systems that support Acrylic, you can also adjust window transparency.
+In **Settings → Interface**, choose the light, dark, or system theme. Pick a palette independently of the theme. Sand, Orbit, Layers, Spark, and Graphite each update the colors and hourglass icon immediately. On Windows systems that support Acrylic, you can also adjust window transparency.
 
 ## Languages
 
-Choose **Settings → Application → Language** to change the interface immediately. TockPaste saves your choice. **Auto** uses the first supported language in your system’s preference list and falls back to English.
+Choose **Settings → Interface → Language** to change the interface immediately. TockPaste saves your choice. **Auto** uses the first supported language in your system’s preference list and falls back to English.
 
 TockPaste includes 15 languages — Belarusian, Brazilian Portuguese, English, French, German, Italian, Japanese, Kazakh, Korean, Polish, Russian, Simplified Chinese, Spanish, Turkish, and Ukrainian.
 

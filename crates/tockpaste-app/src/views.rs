@@ -5,7 +5,7 @@ use eframe::egui::{
     self, Align, Button, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea,
     TextEdit, Ui, Vec2,
 };
-use tockpaste_core::{Algorithm, Record, unix_time};
+use tockpaste_core::{Algorithm, Record};
 use zeroize::Zeroizing;
 
 use crate::app::{
@@ -24,6 +24,7 @@ mod licenses;
 pub(crate) use licenses::Licenses;
 mod menu;
 mod settings;
+pub(crate) use settings::SettingsSection;
 #[cfg(windows)]
 pub(crate) mod tray;
 use icons::{ActionIcon, semibold};
@@ -136,10 +137,6 @@ pub fn dialog_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("tockpaste-dialog")
 }
 
-pub fn about_id() -> egui::ViewportId {
-    egui::ViewportId::from_hash_of("tockpaste-about")
-}
-
 fn primary_text_color(ui: &Ui) -> Color32 {
     if ui.visuals().dark_mode {
         ui.visuals().panel_fill
@@ -165,9 +162,15 @@ fn primary(ui: &mut Ui, label: &str) -> egui::Response {
 
 fn icon_button(ui: &mut Ui, icon: ActionIcon, label: &str) -> egui::Response {
     let response = ui.add(
-        Button::new(icon.text())
+        Button::new(egui::Atoms::default())
             .frame_when_inactive(false)
             .min_size(Vec2::splat(36.0)),
+    );
+    icon.paint(
+        ui.painter(),
+        response.rect.center(),
+        16.0,
+        ui.visuals().text_color(),
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
@@ -183,28 +186,52 @@ fn action_button(ui: &mut Ui, icon: ActionIcon, label: &str) -> egui::Response {
     response
 }
 
-fn copy_code_button(ui: &mut Ui, label: &str, copied: bool) -> bool {
+fn waiting_label(locale: Locale, seconds: u64) -> String {
+    Message::new("waiting_for_code")
+        .with("seconds", seconds.to_string())
+        .render(locale)
+        .into_owned()
+}
+
+#[derive(Clone, Copy)]
+enum CopyState {
+    Ready,
+    Waiting(u64),
+    Copied,
+}
+
+fn copy_code_button(ui: &mut Ui, locale: Locale, state: CopyState) -> bool {
     let color = primary_text_color(ui);
     let colors = Palette::current(ui.ctx()).colors(ui.visuals().dark_mode);
+    let copied = matches!(state, CopyState::Copied);
     let active = ui.ctx().animate_bool(ui.id().with("copy-success"), copied);
     let fill = colors.accent.lerp_to_gamma(colors.secondary, active);
-    let icon = if copied {
-        ActionIcon::Check
-    } else {
-        ActionIcon::Copy
+    let waiting;
+    let (label, icon) = match state {
+        CopyState::Ready => (locale.text("copy_code"), Some(ActionIcon::Copy)),
+        CopyState::Copied => (locale.text("code_copied"), Some(ActionIcon::Check)),
+        CopyState::Waiting(seconds) => {
+            waiting = waiting_label(locale, seconds);
+            (waiting.as_str(), None)
+        }
     };
-    let button = Button::new((
-        icon.text().color(color),
-        RichText::new(label).color(color).font(semibold(14.0)),
-    ))
+    let text = RichText::new(label).color(color).font(semibold(14.0));
+    let button = match icon {
+        Some(icon) => Button::new((icon.text().color(color), text)),
+        None => Button::new(text).sense(egui::Sense::hover()),
+    }
     .fill(fill)
     .stroke(egui::Stroke::NONE)
     .corner_radius(10);
     let response = ui.add_sized([ui.available_width(), 44.0], button);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled() && icon.is_some(),
+            label,
+        )
     });
-    response.clicked()
+    icon.is_some() && response.clicked()
 }
 
 #[derive(Clone, Copy)]
@@ -212,7 +239,6 @@ enum VaultMenuAction {
     Create,
     Open,
     Backup,
-    About,
     #[cfg(target_os = "linux")]
     Quit,
 }
@@ -241,20 +267,8 @@ fn vault_items(locale: Locale, unlocked: bool) -> Vec<Item<'static, VaultMenuAct
             locale.text("save_backup_title"),
         ));
     }
-    items.push(
-        Item::new(
-            VaultMenuAction::About,
-            ActionIcon::Info,
-            locale.text("about"),
-        )
-        .group(),
-    );
     #[cfg(target_os = "linux")]
-    items.push(Item::new(
-        VaultMenuAction::Quit,
-        ActionIcon::Exit,
-        locale.text("exit"),
-    ));
+    items.push(Item::new(VaultMenuAction::Quit, ActionIcon::Exit, locale.text("exit")).group());
     items
 }
 
@@ -295,20 +309,6 @@ fn busy_spinner(ui: &mut Ui) -> egui::Response {
         );
     }
     response
-}
-
-fn surface_for_about(ctx: &egui::Context) -> Frame {
-    let inset = window::frame_inset(ctx);
-    Frame::new()
-        .fill(ctx.global_style().visuals.window_fill)
-        .corner_radius(window::PANEL_RADIUS)
-        .outer_margin(Margin {
-            left: 9 + inset,
-            right: 9 + inset,
-            top: 0,
-            bottom: 9 + inset,
-        })
-        .inner_margin(Margin::symmetric(24, 16))
 }
 
 fn disclosure(ui: &mut Ui, label: &str, open: bool) -> bool {
@@ -353,34 +353,18 @@ fn disclosure(ui: &mut Ui, label: &str, open: bool) -> bool {
     response.clicked()
 }
 
-fn about_content(ui: &mut Ui, locale: Locale, licenses: &mut Licenses) {
-    ui.set_min_width(ui.available_width());
-    if licenses.open {
-        licenses.show(ui, locale);
-        return;
-    }
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        window::app_mark(ui, 56.0);
-        heading(ui, "TockPaste");
-        caption(
-            ui,
-            Message::new("version")
-                .with("version", env!("CARGO_PKG_VERSION"))
-                .render(locale),
-        );
-        ui.label(locale.text("about_description"));
-    });
-    if disclosure(ui, locale.text("licenses"), false) {
-        licenses.open = true;
-    }
+fn release_link(ui: &mut Ui, locale: Locale, release: &crate::updates::Release) {
+    let text = Message::new("updates_available")
+        .with("version", release.version.to_string())
+        .render(locale);
+    ui.hyperlink_to(text.as_ref(), &release.url);
 }
 
 const RECORD_WIDTH: f32 = 508.0;
 const CAMERA_WIDTH: f32 = RECORD_WIDTH - 2.0 * (9.0 + 9.0);
 
 fn record_dialog_size(draft: &RecordDraft) -> [f32; 2] {
-    let height = if draft.preview.is_some() {
+    let height = if draft.has_secret() {
         if draft.advanced { 504.0 } else { 380.0 }
     } else {
         match draft.source {
@@ -420,7 +404,7 @@ fn dialog_body_panel(ctx: &egui::Context, dialog: &Dialog) -> Frame {
     let panel = dialog_panel(ctx, false);
     match dialog {
         Dialog::Password { .. } => panel.inner_margin(Margin::symmetric(20, 14)),
-        Dialog::Record(draft) if draft.preview.is_none() => match draft.source {
+        Dialog::Record(draft) if !draft.has_secret() => match draft.source {
             ImportSource::Link => panel.inner_margin(Margin {
                 left: 24,
                 right: 24,
@@ -503,7 +487,7 @@ fn qr_preview(ui: &mut Ui, qr: &QrImport, texture: Option<&egui::TextureHandle>,
             .join(", ");
         let suffix = if missing > examples.len() { "…" } else { "" };
         Message::new("qr_missing")
-            .with("missing", missing)
+            .with("missing", missing.to_string())
             .with("indices", indices)
             .with("suffix", suffix)
             .render(locale)
@@ -559,7 +543,7 @@ fn qr_preview(ui: &mut Ui, qr: &QrImport, texture: Option<&egui::TextureHandle>,
                 ui.label(
                     RichText::new(
                         Message::new("qr_found")
-                            .with("count", qr.records.len())
+                            .with("count", qr.records.len().to_string())
                             .render(locale)
                             .as_ref(),
                     )
@@ -594,9 +578,9 @@ fn otp_parameters(
     locale: Locale,
 ) -> std::borrow::Cow<'static, str> {
     Message::new("otp_parameters")
-        .with("algorithm", parameters.algorithm.label())
-        .with("digits", parameters.digits)
-        .with("period", parameters.period)
+        .with("algorithm", parameters.algorithm.label().to_string())
+        .with("digits", parameters.digits.to_string())
+        .with("period", parameters.period.to_string())
         .render(locale)
 }
 
@@ -701,7 +685,7 @@ fn keycap(ui: &Ui, center: egui::Pos2, label: &str) {
     }
 }
 
-fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> egui::Response {
+fn quick_controls(ui: &mut Ui, can_copy: bool, pending: bool, locale: Locale) -> egui::Response {
     Frame::new()
         .inner_margin(Margin {
             top: QUICK_FOOTER_TOP_PADDING,
@@ -723,8 +707,11 @@ fn quick_controls(ui: &mut Ui, can_copy: bool, locale: Locale) -> egui::Response
                 ui.add_enabled_ui(can_copy, |ui| {
                     let (enter, _) =
                         ui.allocate_exact_size(egui::vec2(44.0, 24.0), egui::Sense::hover());
-                    keycap(ui, enter.center(), "Enter");
-                    caption(ui, locale.text("copy_code"));
+                    keycap(ui, enter.center(), if pending { "Esc" } else { "Enter" });
+                    caption(
+                        ui,
+                        locale.text(if pending { "cancel" } else { "copy_code" }),
+                    );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     icon_button(ui, ActionIcon::Settings, locale.text("settings"))
@@ -1052,9 +1039,10 @@ fn password(
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct RowStyle {
     selected: bool,
+    waiting: Option<u64>,
     hovered: bool,
     focused: bool,
     grip: bool,
@@ -1094,11 +1082,13 @@ fn record_row(
     record: &Record,
     selected: bool,
     clock: RecordClock,
+    waiting: Option<u64>,
 ) -> egui::Response {
     let response = ui.interact(rect, id, egui::Sense::click());
-    describe_record_row(&response, record, selected, clock);
+    describe_record_row(&response, record, selected, clock, waiting);
     let style = RowStyle {
         selected,
+        waiting,
         hovered: response.hovered(),
         focused: response.has_focus(),
         ..Default::default()
@@ -1112,14 +1102,18 @@ fn describe_record_row(
     record: &Record,
     selected: bool,
     clock: RecordClock,
+    waiting: Option<u64>,
 ) {
     response.widget_info(|| {
         let mut label = format!("{} · {}", record.display_name(), record.account());
-        if let Some(seconds) = clock.remaining(record) {
+        if let Some(seconds) = waiting {
+            label.push_str(" · ");
+            label.push_str(&waiting_label(clock.locale, seconds));
+        } else if let Some(seconds) = clock.remaining(record) {
             label.push_str(" · ");
             label.push_str(
                 &Message::new("code_renews_in")
-                    .with("seconds", seconds)
+                    .with("seconds", seconds.to_string())
                     .render(clock.locale),
             );
         }
@@ -1186,7 +1180,8 @@ fn paint_record_row(
     );
     record_mark(ui, badge, record);
     // Keep the text and countdown stationary as the reorder handle appears.
-    let quick_selected = style.selected && ui.ctx().viewport_id() == quick_id();
+    let quick_selected =
+        style.selected && style.waiting.is_none() && ui.ctx().viewport_id() == quick_id();
     if quick_selected {
         let c = egui::pos2(rect.right() - 19.0, rect.center().y);
         let stroke = egui::Stroke::new(1.45_f32, ui.visuals().text_color());
@@ -1215,7 +1210,18 @@ fn paint_record_row(
         } else {
             8.0
         };
-    if let Some(seconds) = clock.remaining(record) {
+    if let Some(seconds) = style.waiting {
+        let text =
+            painter.layout_no_wrap(waiting_label(clock.locale, seconds), semibold(13.0), accent);
+        let size = egui::vec2(text.size().x + 20.0, 28.0);
+        let badge = egui::Rect::from_center_size(
+            egui::pos2(text_right - size.x * 0.5 - 4.0, rect.center().y),
+            size,
+        );
+        painter.rect_filled(badge, 8, accent.gamma_multiply(0.10));
+        painter.galley(badge.center() - text.size() * 0.5, text, accent);
+        text_right = badge.left() - 8.0;
+    } else if let Some(seconds) = clock.remaining(record) {
         let countdown = egui::Rect::from_center_size(
             egui::pos2(text_right - COUNTDOWN_WIDTH * 0.5, rect.center().y),
             egui::vec2(COUNTDOWN_WIDTH, 24.0),
@@ -1331,15 +1337,26 @@ fn grip_rect(rect: egui::Rect) -> egui::Rect {
 }
 
 fn visible_records(records: &[Record], order: RecordOrder, query: &str) -> Vec<usize> {
-    let mut indices: Vec<_> = if query.trim().is_empty() {
+    let query = query.trim().to_lowercase();
+    let mut indices: Vec<_> = if query.is_empty() {
         (0..records.len()).collect()
     } else {
         (0..records.len())
-            .filter(|&i| records[i].matches(query))
+            .filter(|&i| records[i].matches_lowercase(&query))
             .collect()
     };
     if order == RecordOrder::Alphabetical {
-        let key = |value: &str| value.to_lowercase().replace('ё', "е");
+        let key = |value: &str| {
+            let mut key = value.to_lowercase();
+            // The two Cyrillic letters occupy the same number of UTF-8 bytes.
+            let mut start = 0;
+            while let Some(offset) = key[start..].find('ё') {
+                let pos = start + offset;
+                start = pos + 'ё'.len_utf8();
+                key.replace_range(pos..start, "е");
+            }
+            key
+        };
         indices.sort_by_cached_key(|&index| {
             let record = &records[index];
             (key(record.display_name()), key(record.account()))
@@ -1441,7 +1458,7 @@ fn manual_records(
         if body.clicked() {
             *selected = index;
         }
-        describe_record_row(&body, &records[index], *selected == index, clock);
+        describe_record_row(&body, &records[index], *selected == index, clock, None);
 
         let grip = ui.interact(grip_rect, id.with("grip"), egui::Sense::drag());
         if grip.drag_started() {
@@ -1592,12 +1609,14 @@ fn record_scroll_area() -> ScrollArea {
 fn record_mark(ui: &Ui, rect: egui::Rect, record: &Record) {
     let dark = ui.visuals().dark_mode;
     let service = record.service().trim();
-    let (label, slot) = match service.to_ascii_lowercase().as_str() {
-        "google" => ("G".into(), 0),
-        "github" => ("GH".into(), 1),
-        "microsoft" => ("M".into(), 2),
-        "proton" | "proton mail" => ("P".into(), 3),
-        "openai" => ("AI".into(), 4),
+    let (label, slot) = match service {
+        s if s.eq_ignore_ascii_case("google") => ("G".into(), 0),
+        s if s.eq_ignore_ascii_case("github") => ("GH".into(), 1),
+        s if s.eq_ignore_ascii_case("microsoft") => ("M".into(), 2),
+        s if s.eq_ignore_ascii_case("proton") || s.eq_ignore_ascii_case("proton mail") => {
+            ("P".into(), 3)
+        }
+        s if s.eq_ignore_ascii_case("openai") => ("AI".into(), 4),
         _ => {
             let hash = service
                 .bytes()
@@ -1647,7 +1666,7 @@ fn record_detail(
     ui: &mut Ui,
     record: &Record,
     clock: RecordClock,
-    copied: bool,
+    copy_state: CopyState,
 ) -> Option<RecordAction> {
     let mut action: Option<RecordAction> = None;
     let locale = clock.locale;
@@ -1724,18 +1743,14 @@ fn record_detail(
         );
         paint_countdown(ui.painter(), countdown, seconds, settings.period, locale);
     }
-    if copy_code_button(
-        ui,
-        locale.text(if copied { "code_copied" } else { "copy_code" }),
-        copied,
-    ) {
+    if copy_code_button(ui, locale, copy_state) {
         action = Some(RecordAction::Copy);
     }
     if !compact {
         ui.add_space(6.0);
     }
     let digits = Message::new("otp_digits")
-        .with("digits", settings.digits)
+        .with("digits", settings.digits.to_string())
         .render(locale);
     let parameters = format!(
         "{digits} · {}{}",
@@ -1850,6 +1865,9 @@ impl TockPaste {
                     (ActionIcon::Settings, locale.text("settings"))
                 };
                 if icon_button(ui, settings_icon, settings_label).clicked() {
+                    if self.quick.is_none() {
+                        self.pending_copy = None;
+                    }
                     self.platform.cancel_hotkey_capture();
                     self.page = if in_settings {
                         Page::Entries
@@ -1906,6 +1924,25 @@ impl TockPaste {
                     error(ui, &Message::new("storage_sync_unconfirmed"), locale);
                 }
                 ui.add_enabled_ui(!modal_open, |ui| {
+                    if self.page == Page::Entries
+                        && let Some(updates) = &mut self.updates
+                        && !updates.dismissed
+                        && let Some(release) = &updates.available
+                    {
+                        ui.horizontal(|ui| {
+                            ui.label(ActionIcon::Download.text());
+                            release_link(ui, locale, release);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text(locale.text("close"))
+                                    .clicked()
+                                {
+                                    updates.dismissed = true;
+                                }
+                            });
+                        });
+                    }
                     if self.page == Page::Settings {
                         self.settings(ui);
                     } else if self.vault.is_some() {
@@ -2016,7 +2053,6 @@ impl TockPaste {
             Some(VaultMenuAction::Create) => self.pick_create(),
             Some(VaultMenuAction::Open) => self.pick_open(),
             Some(VaultMenuAction::Backup) => self.backup(),
-            Some(VaultMenuAction::About) => self.open_about(ui.ctx()),
             #[cfg(target_os = "linux")]
             Some(VaultMenuAction::Quit) => self.quit(ui.ctx()),
             None => {
@@ -2092,7 +2128,7 @@ impl TockPaste {
                     ui.label(RichText::new(count.to_string()).weak())
                         .on_hover_text(
                             Message::new("record_count")
-                                .with("count", count)
+                                .with("count", count.to_string())
                                 .render(locale)
                                 .as_ref(),
                         );
@@ -2169,6 +2205,7 @@ impl TockPaste {
                                 &records[index],
                                 index == self.selected,
                                 clock,
+                                None,
                             )
                             .clicked()
                             {
@@ -2181,6 +2218,15 @@ impl TockPaste {
             };
             let ui = &mut columns[1];
             let height = ui.available_height();
+            if self.quick.is_none()
+                && (no_matches
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    || self
+                        .pending_copy
+                        .is_some_and(|wait| wait.index != self.selected))
+            {
+                self.pending_copy = None;
+            }
             let copied = self.copied.is_some_and(|(index, until)| {
                 let left = until.saturating_duration_since(Instant::now());
                 if index == self.selected && !left.is_zero() {
@@ -2190,6 +2236,15 @@ impl TockPaste {
                     false
                 }
             });
+            let copy_state = if self.quick.is_none()
+                && let Some(wait) = self.pending_copy
+            {
+                CopyState::Waiting(wait.seconds_left(clock.unix_seconds))
+            } else if copied {
+                CopyState::Copied
+            } else {
+                CopyState::Ready
+            };
             ScrollArea::vertical()
                 .id_salt("record-detail")
                 .auto_shrink([false, false])
@@ -2203,8 +2258,9 @@ impl TockPaste {
                             if no_matches {
                                 caption(ui, locale.text("record_details_empty"));
                             } else {
-                                action = record_detail(ui, &records[self.selected], clock, copied)
-                                    .or(action.take());
+                                action =
+                                    record_detail(ui, &records[self.selected], clock, copy_state)
+                                        .or(action.take());
                             }
                         });
                 });
@@ -2229,68 +2285,9 @@ impl TockPaste {
             self.close_quick();
             self.save_preferences();
         }
-    }
-
-    pub fn about_viewport(&self, root: &egui::Context) -> Option<(egui::ViewportBuilder, bool)> {
-        let locale = self.locale();
-        let frame = self.about_frame.as_ref()?;
-        Some((
-            window::child_viewport(
-                root,
-                about_id(),
-                &format!("TockPaste · {}", locale.text("about")),
-                [464.0, if self.licenses.open { 530.0 } else { 304.0 }],
-            )
-            .with_taskbar(true),
-            frame.is_shown(),
-        ))
-    }
-
-    pub fn paint_about(&mut self, root_ui: &mut egui::Ui, class: egui::ViewportClass) -> bool {
-        let ctx = &root_ui.ctx().clone();
-        let locale = self.locale();
-        let Some(frame) = &mut self.about_frame else {
-            return false;
-        };
-        let previous_license = self.licenses.open;
-        let native = class != egui::ViewportClass::EmbeddedWindow;
-        let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        let close = if (native && ctx.input(|i| i.viewport().close_requested()))
-            || (escape && !self.licenses.back())
-        {
-            true
-        } else if native {
-            frame.child(ctx, &format!("TockPaste · {}", locale.text("about")), None);
-            frame.paint_shell(ctx, self.preferences.transparency);
-            let title_close =
-                window::title_bar(root_ui, locale, locale.text("about"), false, true, |_| {});
-            egui::CentralPanel::default()
-                .frame(surface_for_about(ctx))
-                .show_inside(root_ui, |ui| {
-                    frame.fade_in(ui);
-                    about_content(ui, locale, &mut self.licenses);
-                });
-            title_close
-        } else {
-            egui::Modal::new(egui::Id::new("about-embedded"))
-                .show(ctx, |ui| {
-                    ui.set_width(398.0_f32.min(ui.available_width()));
-                    about_content(ui, locale, &mut self.licenses);
-                })
-                .should_close()
-        };
-        if previous_license != self.licenses.open {
-            // The root owns the viewport size and may be hidden in the tray.
-            self.platform.repaint_main(ctx);
+        if self.quick.is_none() {
+            self.poll_copy(ui.ctx());
         }
-        if close {
-            self.about_frame = None;
-            if native {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            }
-            self.platform.repaint_main(ctx);
-        }
-        !close
     }
 
     pub fn render_dialog(&mut self, root: &egui::Context) {
@@ -2318,7 +2315,7 @@ impl TockPaste {
         // paints the old body, footer and selection as one complete layout.
         if let Dialog::Record(draft) = &mut dialog
             && let Some(source) = draft.pending_source.take()
-            && draft.preview.is_none()
+            && !draft.has_secret()
         {
             draft.source = source;
             draft.input = Zeroizing::default();
@@ -2333,7 +2330,7 @@ impl TockPaste {
             Dialog::Record(draft) => {
                 let key = if draft.edit_index.is_some() {
                     "edit_entry"
-                } else if draft.preview.is_some() || draft.qr.has_results() {
+                } else if draft.has_secret() || draft.qr.has_results() {
                     "review_import"
                 } else {
                     "new_record"
@@ -2454,9 +2451,7 @@ impl TockPaste {
             error(ui, message, locale);
         }
         let qr_import = match dialog {
-            Dialog::Record(draft)
-                if draft.preview.is_none() && draft.source == ImportSource::Qr =>
-            {
+            Dialog::Record(draft) if !draft.has_secret() && draft.source == ImportSource::Qr => {
                 Some(&draft.qr)
             }
             _ => None,
@@ -2482,9 +2477,7 @@ impl TockPaste {
             Dialog::Password { .. } => locale.text("change_password"),
             #[cfg(windows)]
             Dialog::EnableHello(_) => locale.text("continue"),
-            Dialog::Record(draft)
-                if draft.preview.is_none() && draft.source == ImportSource::Link =>
-            {
+            Dialog::Record(draft) if !draft.has_secret() && draft.source == ImportSource::Link => {
                 locale.text("review")
             }
             _ if qr_import.is_some() => locale.text("import"),
@@ -2560,7 +2553,7 @@ impl TockPaste {
             heading(ui, title);
         }
         if let Dialog::Record(draft) = dialog
-            && draft.preview.is_none()
+            && !draft.has_secret()
         {
             Self::record_source(ui, draft, locale, busy);
             if draft.source == ImportSource::Qr {
@@ -2778,9 +2771,7 @@ impl TockPaste {
                 }
             }
             Dialog::Remove(index) => self.remove(*index).map(|()| true),
-            Dialog::Record(draft)
-                if draft.preview.is_none() && draft.source == ImportSource::Link =>
-            {
+            Dialog::Record(draft) if !draft.has_secret() && draft.source == ImportSource::Link => {
                 Record::from_uri(&draft.input)
                     .map_err(Message::from)
                     .map(|record| {
@@ -2789,12 +2780,10 @@ impl TockPaste {
                         false
                     })
             }
-            Dialog::Record(draft)
-                if draft.preview.is_none() && draft.source == ImportSource::Qr =>
-            {
+            Dialog::Record(draft) if !draft.has_secret() && draft.source == ImportSource::Qr => {
                 if draft.pending_source.is_none() && draft.qr.can_submit(ctx.cumulative_frame_nr())
                 {
-                    self.save_import(&draft.qr.records).map(|()| true)
+                    self.save_import(&mut draft.qr.records).map(|()| true)
                 } else {
                     Ok(false)
                 }
@@ -3016,7 +3005,7 @@ impl TockPaste {
     }
 
     fn record_fields(ui: &mut Ui, draft: &mut RecordDraft, locale: Locale) -> bool {
-        if draft.preview.is_none() && draft.source == ImportSource::Link {
+        if !draft.has_secret() && draft.source == ImportSource::Link {
             return labeled_field(ui, locale.text("otpauth_link"), |ui| {
                 sensitive_input(
                     ui,
@@ -3031,7 +3020,7 @@ impl TockPaste {
         }
         text_field(ui, locale.text("service"), &mut draft.service);
         text_field(ui, locale.text("account"), &mut draft.account);
-        if draft.preview.is_none() {
+        if !draft.has_secret() {
             labeled_field(ui, locale.text("base32_secret"), |ui| {
                 sensitive_input(ui, &mut draft.input, "", true, FIELD_PADDING);
             });
@@ -3056,7 +3045,7 @@ impl TockPaste {
                     Item::option(8, "8", draft.parameters.digits == 8),
                 ];
                 let label = Message::new("otp_digits")
-                    .with("digits", draft.parameters.digits)
+                    .with("digits", draft.parameters.digits.to_string())
                     .render(locale);
                 if let Some(new) = menu::dropdown(ui, &label, &digits, 116.0) {
                     draft.parameters.digits = new;
@@ -3080,13 +3069,7 @@ impl TockPaste {
     }
 
     fn quick_body_height(&self) -> f32 {
-        if self
-            .quick
-            .as_ref()
-            .is_some_and(|quick| quick.waiting.is_some())
-        {
-            96.0
-        } else if self.path.is_none() {
+        if self.path.is_none() {
             128.0
         } else if let Some(vault) = self.quick_vault() {
             let rows = vault.records().len().min(5) as f32;
@@ -3337,28 +3320,6 @@ impl TockPaste {
             ui.ctx().request_repaint();
             return;
         }
-        if let Some(wait) = self.quick.as_ref().and_then(|quick| quick.waiting) {
-            let now = unix_time().unwrap_or(0);
-            if Instant::now() >= wait.expires_at {
-                if let Some(quick) = &mut self.quick {
-                    quick.waiting = None;
-                    quick.error = Some(Message::new("fresh_code_timeout"));
-                }
-            } else if now >= wait.ready_at && !waiting {
-                self.copy_record(ui.ctx(), wait.index);
-                return;
-            } else {
-                busy_spinner(ui);
-                caption(
-                    ui,
-                    Message::new("waiting_for_code")
-                        .with("seconds", wait.ready_at.saturating_sub(now))
-                        .render(locale),
-                );
-                ui.ctx().request_repaint_after(Duration::from_millis(100));
-                return;
-            }
-        }
         let Some(quick) = self.quick.as_mut() else {
             return;
         };
@@ -3369,6 +3330,7 @@ impl TockPaste {
             search.request_focus();
         }
         if search.changed() {
+            self.pending_copy = None;
             quick.selected = 0;
         }
         let vault = quick
@@ -3381,6 +3343,12 @@ impl TockPaste {
             .update(records, self.preferences.record_order, &quick.query);
         let rows = &quick.record_filter.indices;
         let chosen = apply_quick_keys(&mut quick.selected, rows.len(), &keys);
+        if self
+            .pending_copy
+            .is_some_and(|wait| rows.get(quick.selected) != Some(&wait.index))
+        {
+            self.pending_copy = None;
+        }
         let mut choice = chosen.and_then(|selected| rows.get(selected).copied());
         if let Some(message) = &quick.error {
             error(ui, message, locale);
@@ -3425,20 +3393,25 @@ impl TockPaste {
                             &records[index],
                             position == quick.selected,
                             clock,
+                            self.pending_copy
+                                .filter(|wait| wait.index == index)
+                                .map(|wait| wait.seconds_left(clock.unix_seconds)),
                         );
                         if response.clicked() {
+                            quick.selected = position;
                             choice = Some(index);
                         }
                     }
                 });
         });
-        let settings = quick_controls(ui, !rows.is_empty(), locale);
+        let settings = quick_controls(ui, !rows.is_empty(), self.pending_copy.is_some(), locale);
         if settings.clicked() || (settings.has_focus() && keys.contains(&egui::Key::Enter)) {
             self.open_settings(ui.ctx());
-        } else if let Some(index) = choice
-            && !waiting
-        {
-            self.copy_record(ui.ctx(), index);
+        } else if !waiting {
+            if let Some(index) = choice {
+                self.copy_from_quick(ui.ctx(), index);
+            }
+            self.poll_copy(ui.ctx());
         }
     }
 }
@@ -3726,7 +3699,7 @@ mod qr_tests {
         let mut qr = QrImport::default();
         let message = "Версия экспорта Google Authenticator 3 не поддерживается";
         qr.errors
-            .push(Message::new("migration_version").with("version", 3));
+            .push(Message::new("migration_version").with("version", 3.to_string()));
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(440.0, 210.0));
         let output = ctx.run_ui(
             egui::RawInput {
@@ -3804,9 +3777,10 @@ mod quick_tests {
         );
         assert_eq!(visible_records(&records, RecordOrder::Manual, ""), manual);
         assert_eq!(
-            visible_records(&records, RecordOrder::Alphabetical, "alpha"),
+            visible_records(&records, RecordOrder::Alphabetical, "  AlPhA "),
             vec![2]
         );
+        assert_eq!(visible_records(&records, RecordOrder::Manual, " ЁЛ "), [3]);
     }
 
     #[test]
@@ -3929,7 +3903,7 @@ mod quick_tests {
                     |root_ui| {
                         egui::CentralPanel::default().show_inside(root_ui, |ui| {
                             ui.set_width(300.0);
-                            record_detail(ui, &record, clock, false);
+                            record_detail(ui, &record, clock, CopyState::Ready);
                         });
                     },
                 );
@@ -3962,6 +3936,133 @@ mod quick_tests {
     }
 
     #[test]
+    fn inline_wait_fits_the_quick_row_and_copy_button_in_each_language() {
+        let ctx = test_context();
+        let record = sample_record("Example");
+        for locale in Locale::available() {
+            for seconds in [2, 1] {
+                let clock = RecordClock {
+                    unix_seconds: Some(30 - seconds),
+                    locale,
+                };
+                let frame = ctx.run_ui(Default::default(), |root_ui| {
+                    egui::CentralPanel::default().show_inside(root_ui, |ui| {
+                        ui.set_width(360.0);
+                        let rows = RecordRows::allocate(ui, 1);
+                        record_row(
+                            ui,
+                            rows.rect(0),
+                            rows.id.with(0),
+                            &record,
+                            true,
+                            clock,
+                            Some(seconds),
+                        );
+                        ui.set_width(260.0);
+                        assert!(!copy_code_button(ui, locale, CopyState::Waiting(seconds)));
+                    });
+                });
+                let label = waiting_label(locale, seconds);
+                let texts = frame
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some(t),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let waits = texts
+                    .iter()
+                    .filter(|t| t.galley.text() == label)
+                    .collect::<Vec<_>>();
+                assert_eq!(waits.len(), 2, "{}", locale.code());
+                assert!(waits.iter().all(|t| t.galley.rows.len() == 1));
+                let name = texts.iter().find(|t| t.galley.text() == "Example").unwrap();
+                assert!(
+                    name.visual_bounding_rect().right() + 8.0
+                        < waits[0].visual_bounding_rect().left()
+                );
+                assert!(
+                    !texts
+                        .iter()
+                        .any(|t| t.galley.text() == locale.text("copy_code"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pending_copy_preserves_the_list_and_cancels_on_navigation_or_escape() {
+        use crate::app::WaitForCode;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.tockpaste");
+        let mut vault =
+            tockpaste_core::Vault::create(&path, "test password", dir.path().join("locks"))
+                .unwrap();
+        vault
+            .replace_records(vec![sample_record("First"), sample_record("Second")])
+            .unwrap();
+        let ctx = test_context();
+        let mut app = TockPaste::new(
+            &ctx,
+            crate::preferences::Preferences {
+                show_tray_icon: false,
+                hotkey: String::new(),
+                last_file: Some(path),
+                ..Default::default()
+            },
+        );
+        app.dialog = None;
+        app.vault = Some(vault);
+        // Keep the request pending regardless of the host clock. Never touch the clipboard.
+        let wait = WaitForCode::new(0, u64::MAX);
+        app.pending_copy = Some(wait);
+        app.copy_from_main(&ctx, 0);
+        assert!(app.quick_viewport(&ctx).is_none());
+        assert_eq!(app.pending_copy.unwrap().expires_at, wait.expires_at);
+        app.open_quick(&ctx);
+        assert!(app.pending_copy.is_none());
+        let height = app.quick_height();
+        let render = |app: &mut TockPaste, key| {
+            let input = egui::RawInput {
+                events: vec![key_event(key, Modifiers::NONE)],
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, height),
+                )),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |root_ui| {
+                egui::CentralPanel::default().show_inside(root_ui, |ui| app.quick_content(ui));
+            })
+        };
+        app.pending_copy = Some(wait);
+        let frame = render(&mut app, Key::Enter);
+        assert_eq!(app.quick_height(), height);
+        assert_eq!(app.pending_copy.unwrap().expires_at, wait.expires_at);
+        for label in [
+            "First",
+            "Second",
+            &waiting_label(app.locale(), 2),
+            app.locale().text("cancel"),
+        ] {
+            assert!(
+                frame
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)),
+                "{label}"
+            );
+        }
+        render(&mut app, Key::ArrowDown);
+        assert!(app.pending_copy.is_none());
+        assert_eq!(app.quick.as_ref().unwrap().selected, 1);
+        app.pending_copy = Some(WaitForCode::new(1, u64::MAX));
+        render(&mut app, Key::Escape);
+        assert!(app.pending_copy.is_none() && app.quick.is_none());
+    }
+
+    #[test]
     fn both_record_row_layouts_show_the_countdown_across_code_renewal() {
         let record = Record::from_base32(
             "Example",
@@ -3983,7 +4084,15 @@ mod quick_tests {
             let frame = ctx.run_ui(Default::default(), |root_ui| {
                 egui::CentralPanel::default().show_inside(root_ui, |ui| {
                     let rows = RecordRows::allocate(ui, 1);
-                    record_row(ui, rows.rect(0), rows.id.with(0), &record, true, clock);
+                    record_row(
+                        ui,
+                        rows.rect(0),
+                        rows.id.with(0),
+                        &record,
+                        true,
+                        clock,
+                        None,
+                    );
                     let mut selected = 0;
                     manual_records(
                         ui,
@@ -4396,6 +4505,62 @@ mod quick_tests {
     }
 
     #[test]
+    fn title_icons_stay_centered_at_each_display_scale() {
+        let ctx = test_context();
+        let icons = [
+            ActionIcon::Search,
+            ActionIcon::Lock,
+            ActionIcon::Back,
+            ActionIcon::Settings,
+        ];
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let mut buttons = [egui::Rect::NOTHING; 4];
+            for hover in [None, Some(2), Some(0), Some(1), Some(3)] {
+                let mut input = egui::RawInput::default();
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                input.screen_rect = Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 490.0),
+                ));
+                if let Some(i) = hover {
+                    input.events.push(Event::PointerMoved(buttons[i].center()));
+                }
+                let output = ctx.run_ui(input, |ui| {
+                    window::title_bar(ui, Locale::from_code("ru"), "TockPaste", true, true, |ui| {
+                        ui.spacing_mut().button_padding = egui::vec2(9.0, 7.0);
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for (rect, icon) in buttons.iter_mut().zip(icons) {
+                            *rect = icon_button(ui, icon, "Action").rect;
+                        }
+                    });
+                });
+                for (rect, icon) in buttons.iter().zip(icons) {
+                    let glyph = icon.glyph().to_string();
+                    let ink = output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == glyph => {
+                                Some(t.visual_bounding_rect())
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    let offset = (ink.center() - rect.center()) * scale;
+                    assert!(
+                        offset.x.abs() <= 0.51 && offset.y.abs() <= 0.51,
+                        "{scale}: {glyph} {offset:?}, {ink:?}, {rect:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn quick_arrows_share_an_axis_and_mirror_at_fractional_scales() {
         let center = egui::pos2(11.25, 16.75);
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
@@ -4428,7 +4593,7 @@ mod quick_tests {
                 let output = ctx.run_ui(input, |root_ui| {
                     egui::CentralPanel::default().show_inside(root_ui, |ui| {
                         let bounds = ui.available_rect_before_wrap();
-                        let button = quick_controls(ui, can_copy, locale);
+                        let button = quick_controls(ui, can_copy, false, locale);
                         assert!(button.enabled() && button.sense.senses_click());
                         settings = button.rect;
                         assert!(bounds.expand(1.0).contains_rect(settings));

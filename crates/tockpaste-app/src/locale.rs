@@ -249,8 +249,8 @@ impl Message {
         }
     }
 
-    pub fn with(mut self, name: &'static str, value: impl ToString) -> Self {
-        self.arguments.push((name, value.to_string()));
+    pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.arguments.push((name, value.into()));
         self
     }
 
@@ -291,7 +291,9 @@ impl Message {
 impl From<StorageError> for Message {
     fn from(error: StorageError) -> Self {
         Self::new(match error {
-            StorageError::Io(error) => return Self::new("storage_io").with("detail", error),
+            StorageError::Io(error) => {
+                return Self::new("storage_io").with("detail", error.to_string());
+            }
             StorageError::Format => "storage_format",
             StorageError::Authentication => "storage_authentication",
             StorageError::Password => "storage_password",
@@ -322,7 +324,7 @@ impl From<MigrationError> for Message {
         match error {
             MigrationError::Invalid => Self::new("migration_invalid"),
             MigrationError::Version(version) => {
-                Self::new("migration_version").with("version", version)
+                Self::new("migration_version").with("version", version.to_string())
             }
         }
     }
@@ -470,7 +472,7 @@ mod tests {
         assert_eq!(preferences.hotkey, "Ctrl+Shift+O");
 
         let message = Message::new("qr_image_error")
-            .with("index", 2)
+            .with("index", 2.to_string())
             .with_detail(MigrationError::Version(3).into());
         preferences.language = "ru".into();
         assert_eq!(

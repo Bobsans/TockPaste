@@ -50,11 +50,6 @@ fn items(locale: Locale, unlocked: bool) -> Vec<Item<'static, Command>> {
         .group(),
     );
     list.push(Item::new(
-        Command::About,
-        ActionIcon::Info,
-        locale.text("about"),
-    ));
-    list.push(Item::new(
         Command::Exit,
         ActionIcon::Exit,
         locale.text("exit"),

@@ -68,7 +68,7 @@ pub(super) fn confirm(window: isize, ceremony: &Ceremony) -> Result<(), Message>
         let consent: Consent =
             unsafe { interop.RequestVerificationForWindowAsync(HWND(window as *mut _), &message) }
                 .map_err(|error| {
-                    Message::new("hello_failed_with_code").with("code", error.code())
+                    Message::new("hello_failed_with_code").with("code", error.code().to_string())
                 })?;
         *active = Some(consent.clone());
         consent
@@ -85,7 +85,9 @@ pub(super) fn confirm(window: isize, ceremony: &Ceremony) -> Result<(), Message>
             | UserConsentVerificationResult::DisabledByPolicy,
         ) => Err(UNAVAILABLE),
         Ok(_) => Err(FAILED),
-        Err(error) => Err(Message::new("hello_failed_with_code").with("code", error.code())),
+        Err(error) => {
+            Err(Message::new("hello_failed_with_code").with("code", error.code().to_string()))
+        }
     }
 }
 

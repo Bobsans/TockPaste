@@ -78,6 +78,10 @@ def notices(package, roots):
     elif expression == "BSL-1.0":
         license_id = expression
         texts.append(read(roots["error-code"] / "LICENSE"))
+    elif expression == "CC0-1.0":
+        license_id = expression
+        # hexf-parse declares CC0 but does not package its text.
+        texts.append(read(roots["constant_time_eq"] / "LICENSE-CC0"))
     elif expression in {"Unicode-3.0", "ISC", "BSD-3-Clause", "Zlib", "MPL-2.0"}:
         license_id = expression
         texts.append(read(next(root.glob("LICENSE*"))))

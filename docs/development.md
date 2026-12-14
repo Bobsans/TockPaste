@@ -8,8 +8,8 @@ Start here to build TockPaste, make a change, test it on a desktop, or publish a
 
 Install [Rust](https://rustup.rs/) with Cargo and rustfmt. The [workspace manifest](../Cargo.toml) declares Rust 1.92 as the minimum and uses edition 2024. The [CI workflow](../.github/workflows/ci.yml) defines the build targets and packaging steps.
 
-- **Windows x64** uses `x86_64-pc-windows-msvc`. Install the MSVC C++ build tools and Windows SDK. The build script embeds the application icons from the Windows resource file.
-- **Linux x64** uses `x86_64-unknown-linux-gnu`. Install a C toolchain, `libclang`, and V4L2 headers for camera support. On Ubuntu, use `sudo apt install build-essential libclang-dev linux-libc-dev`. For X11 or XWayland windows, install `libxkbcommon-x11-0`. See [Linux desktop testing](#linux-desktop-testing) for the native Wayland case.
+- **Windows x64** uses `x86_64-pc-windows-msvc`. Install the MSVC C++ build tools and Windows SDK. The build script embeds the application icons from the Windows resource file. The app uses Direct3D 12 and DirectComposition. The Store screenshot tool still uses OpenGL.
+- **Linux x64** uses `x86_64-unknown-linux-gnu`. Install a C toolchain, `libclang`, and V4L2 headers for camera support. HTTPS update checks use the system OpenSSL library. On Ubuntu, use `sudo apt install build-essential libclang-dev linux-libc-dev libssl-dev pkg-config`. For X11 or XWayland windows, install `libxkbcommon-x11-0`. See [Linux desktop testing](#linux-desktop-testing) for the native Wayland case.
 - **macOS on Apple Silicon** uses `aarch64-apple-darwin`. Install the Xcode command line tools. The [build script](../crates/tockpaste-app/build.rs) embeds [Info.plist](../crates/tockpaste-app/Info.plist) in the executable. CI builds the application bundle separately.
 
 ```sh
@@ -150,6 +150,7 @@ XDG_DATA_HOME="$(mktemp -d)" cargo run --locked -p tockpaste-app
 - **Vault.** Create, lock, reopen, change the master password, and restore a backup from a duplicate. Check wrong passwords, cancellation, external file changes, and both unlock modes. Verify that a vault saved on one platform opens on the others.
 - **Codes and import.** Exercise manual entry, setup links, QR images, camera input, and multipart Google Authenticator exports. Check invalid parameters, duplicates, leading zeros, and copying near a rollover. The user pastes the code manually.
 - **Interface.** Check both themes, palette updates, the minimum window size, and keyboard navigation. Test search, selection, reordering, and the quick panel while another app has focus.
+- **Windows Sandbox.** Check that the first visible frame contains the UI. Open the quick panel with Ctrl+Alt+Y and place the two windows side by side. Move the pointer back and forth over controls in each window, then stop for several seconds. Both windows should retain their content throughout. Repeat after hiding and restoring the main window from the tray.
 - **Windows.** Test shortcut capture, conflicts, tray visibility, second launch, Windows Hello with master password fallback, and session locking. Copy different text before the cleanup timer fires and verify that it survives. Run the interactive tray test from a desktop session with `cargo test --locked -p tockpaste-app native_tray_visibility_roundtrip -- --ignored`.
 - **macOS.** Open the packaged app on Apple Silicon. Check Control + Option + Y, shortcut reassignment, menu bar actions, Dock visibility, file dialogs, clipboard behavior, the camera permission prompt, and cancellation.
 

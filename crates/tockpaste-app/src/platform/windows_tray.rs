@@ -43,12 +43,11 @@ use super::windows::Wake;
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const KEYBOARD_SELECT: u32 = NIN_SELECT + 1;
-const MENU_ITEMS: [(usize, &str, Option<Command>); 7] = [
+const MENU_ITEMS: [(usize, &str, Option<Command>); 6] = [
     (1, "tray_open", Some(Command::Open)),
     (3, "lock", Some(Command::Lock)),
     (0, "", None),
     (6, "settings", Some(Command::Settings)),
-    (5, "about", Some(Command::About)),
     (0, "", None),
     (4, "exit", Some(Command::Exit)),
 ];
@@ -393,7 +392,6 @@ impl PopupMenu {
                 Some(Command::Open) => ActionIcon::Window,
                 Some(Command::Lock) => ActionIcon::Lock,
                 Some(Command::Settings) => ActionIcon::Settings,
-                Some(Command::About) => ActionIcon::Info,
                 Some(Command::Exit) => ActionIcon::Exit,
                 _ => continue,
             };
@@ -516,7 +514,6 @@ mod tests {
                 ActionIcon::Window,
                 ActionIcon::Lock,
                 ActionIcon::Settings,
-                ActionIcon::Info,
                 ActionIcon::Exit,
             ] {
                 let bitmap = menu_icon(&mut fonts, icon, size).expect("rasterized menu icon");
@@ -524,7 +521,7 @@ mod tests {
             }
         }
         let menu = PopupMenu::new(true, Locale::from_code("ru")).unwrap();
-        assert_eq!(menu.bitmaps.len(), 5);
+        assert_eq!(menu.bitmaps.len(), 4);
     }
 
     #[test]
@@ -534,7 +531,7 @@ mod tests {
                 .map(|(id, _, _)| id)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ids(false), [1, 0, 6, 5, 0, 4]);
-        assert_eq!(ids(true), [1, 3, 0, 6, 5, 0, 4]);
+        assert_eq!(ids(false), [1, 0, 6, 0, 4]);
+        assert_eq!(ids(true), [1, 3, 0, 6, 0, 4]);
     }
 }

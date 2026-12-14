@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use tockpaste_core::{AccessMode, Record, Vault, unix_time};
+use zeroize::Zeroizing;
 
 use crate::locale::Message;
 #[cfg(target_os = "linux")]
@@ -22,15 +23,15 @@ pub struct Quick {
     pub password: PasswordEntry,
     pub session: QuickSession,
     pub error: Option<Message>,
-    pub waiting: Option<WaitForCode>,
     pub focus_field: bool,
     #[cfg(windows)]
     pub try_hello: bool,
-    copy_target: Option<Record>,
+    copy_target: Option<Zeroizing<[u8; 32]>>,
     focused_once: bool,
     focus_lost_at: Option<Instant>,
 }
 
+#[derive(Clone, Copy)]
 pub enum MainFocus {
     Hidden,
     Visible,
@@ -44,6 +45,23 @@ pub struct WaitForCode {
     pub expires_at: Instant,
 }
 
+impl WaitForCode {
+    pub fn new(index: usize, ready_at: u64) -> Self {
+        Self {
+            index,
+            ready_at,
+            expires_at: Instant::now() + Duration::from_secs(5),
+        }
+    }
+
+    pub fn seconds_left(self, now: Option<u64>) -> u64 {
+        // The last frame is painted before the copy is dispatched.
+        self.ready_at
+            .saturating_sub(now.unwrap_or(self.ready_at))
+            .clamp(1, 2)
+    }
+}
+
 impl Default for Quick {
     fn default() -> Self {
         Self {
@@ -53,7 +71,6 @@ impl Default for Quick {
             password: PasswordEntry::default(),
             session: QuickSession::default(),
             error: None,
-            waiting: None,
             focus_field: true,
             #[cfg(windows)]
             try_hello: true,
@@ -93,16 +110,23 @@ impl QuickSession {
 }
 
 impl Quick {
-    fn take_requested_index(&mut self, main: Option<&Vault>) -> Option<Result<usize, Message>> {
-        let target = self.copy_target.as_ref()?;
-        let index = self
-            .session
-            .vault(main)?
-            .records()
-            .iter()
-            .position(|record| record.same_otp(target));
-        self.copy_target = None;
-        Some(index.ok_or(Message::new("selected_record_changed")))
+    fn take_copy_request(
+        &mut self,
+        main: Option<&Vault>,
+        selected: Option<&Record>,
+    ) -> Option<Result<(), Message>> {
+        let unlocked = self.session.vault(main)?;
+        let target = self.copy_target.take()?;
+        // Hash just the current selection. The freshly opened file may have a different order.
+        let matches = selected.is_some_and(|record| {
+            record.otp_fingerprint() == target
+                && unlocked.records().iter().any(|row| row.same_otp(record))
+        });
+        Some(if matches {
+            Ok(())
+        } else {
+            Err(Message::new("selected_record_changed"))
+        })
     }
 
     pub fn refocus(&mut self) {
@@ -176,6 +200,7 @@ impl TockPaste {
             return;
         }
         if self.quick.is_none() {
+            self.pending_copy = None;
             self.quick_frame = NativeFrame::at_cursor();
             window::forget_child_position(ctx, crate::views::quick_id());
             self.quick = Some(Quick::default());
@@ -186,6 +211,7 @@ impl TockPaste {
     }
 
     pub fn close_quick(&mut self) {
+        self.pending_copy = None;
         self.quick = None;
         if self.quick_busy() {
             self.cancel_job();
@@ -197,16 +223,25 @@ impl TockPaste {
     }
 
     pub fn copy_from_main(&mut self, ctx: &egui::Context, index: usize) {
+        if self.quick.is_none() && self.pending_copy.is_some_and(|wait| wait.index == index) {
+            return;
+        }
         self.close_quick();
+        if self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| vault.access_mode() == AccessMode::Session)
+        {
+            self.copy_authorized(ctx, index);
+            return;
+        }
         self.open_quick(ctx);
-        if self.quick_vault().is_some() {
-            self.copy_record(ctx, index);
-        } else if let Some(quick) = &mut self.quick {
+        if let Some(quick) = &mut self.quick {
             quick.copy_target = self
                 .vault
                 .as_ref()
                 .and_then(|vault| vault.records().get(index))
-                .cloned();
+                .map(Record::otp_fingerprint);
         }
     }
 
@@ -214,9 +249,14 @@ impl TockPaste {
         let Some(quick) = &mut self.quick else {
             return false;
         };
-        match quick.take_requested_index(self.vault.as_ref()) {
-            Some(Ok(index)) => {
-                self.copy_record(ctx, index);
+        let selected = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.records().get(self.selected));
+        match quick.take_copy_request(self.vault.as_ref(), selected) {
+            Some(Ok(())) => {
+                self.close_quick();
+                self.copy_authorized(ctx, self.selected);
                 true
             }
             Some(Err(message)) => {
@@ -227,22 +267,47 @@ impl TockPaste {
         }
     }
 
-    pub fn copy_record(&mut self, ctx: &egui::Context, index: usize) {
+    pub fn copy_from_quick(&mut self, ctx: &egui::Context, index: usize) {
+        if self.quick.is_none() || self.pending_copy.is_some_and(|wait| wait.index == index) {
+            return;
+        }
+        self.pending_copy = None;
+        self.copy_authorized(ctx, index);
+    }
+
+    pub fn poll_copy(&mut self, ctx: &egui::Context) {
+        if let Some(wait) = self.pending_copy {
+            self.copy_authorized(ctx, wait.index);
+        }
+    }
+
+    fn copy_authorized(&mut self, ctx: &egui::Context, index: usize) {
         let result = (|| {
             let now = unix_time()?;
-            let record = self
-                .quick_vault()
+            if let Some(wait) = self.pending_copy {
+                if Instant::now() >= wait.expires_at {
+                    return Err(Message::new("fresh_code_timeout"));
+                }
+                if now < wait.ready_at {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    return Ok(None);
+                }
+            }
+            let vault = match &self.quick {
+                Some(quick) => quick.session.vault(self.vault.as_ref()),
+                None => self.vault.as_ref(),
+            };
+            let record = vault
                 .and_then(|vault| vault.records().get(index))
                 .ok_or(Message::new("record_unavailable"))?;
             let remaining = record.remaining(now);
             if remaining < 3 {
-                if let Some(quick) = &mut self.quick {
-                    quick.waiting = Some(WaitForCode {
-                        index,
-                        ready_at: now + remaining,
-                        expires_at: Instant::now() + Duration::from_secs(5),
-                    });
-                }
+                self.copied = None;
+                let wait = self
+                    .pending_copy
+                    .get_or_insert_with(|| WaitForCode::new(index, now + remaining));
+                wait.ready_at = now + remaining;
+                ctx.request_repaint();
                 return Ok(None);
             }
             let code = record.code_at(now);
@@ -258,16 +323,17 @@ impl TockPaste {
     }
 
     fn finish_copy(&mut self, ctx: &egui::Context, index: usize, result: Result<Message, Message>) {
+        self.pending_copy = None;
         let duration = if result.is_err() {
             self.copied = None;
-            if let Some(quick) = &mut self.quick {
-                quick.waiting = None;
-            }
             Duration::from_secs(3)
         } else {
-            self.copied = self.quick.as_ref().and_then(|quick| {
-                let main = self.vault.as_ref()?.records();
-                let position = quick.session.main_index(main, index)?;
+            self.copied = self.vault.as_ref().and_then(|vault| {
+                let main = vault.records();
+                let position = match &self.quick {
+                    Some(quick) => quick.session.main_index(main, index)?,
+                    None => index,
+                };
                 Some((position, Instant::now() + COPY_TOAST_DURATION))
             });
             self.close_quick();
@@ -545,17 +611,22 @@ mod tests {
             .replace_records(vec![first.clone(), selected.clone()])
             .unwrap();
         let mut quick = Quick {
-            copy_target: Some(selected.clone()),
+            copy_target: Some(selected.otp_fingerprint()),
             ..Quick::default()
         };
-        assert_eq!(quick.take_requested_index(Some(&vault)), None);
+        assert_eq!(quick.take_copy_request(Some(&vault), Some(&selected)), None);
 
         vault
             .replace_records(vec![selected.clone(), first.clone()])
             .unwrap();
         quick.session.temporary = Some(vault);
-        assert_eq!(quick.take_requested_index(None), Some(Ok(0)));
-        assert_eq!(quick.take_requested_index(None), None);
+        assert_eq!(quick.take_copy_request(None, Some(&selected)), Some(Ok(())));
+        assert_eq!(quick.take_copy_request(None, Some(&selected)), None);
+        quick.copy_target = Some(selected.otp_fingerprint());
+        assert!(matches!(
+            quick.take_copy_request(None, Some(&first)),
+            Some(Err(_))
+        ));
 
         quick
             .session
@@ -564,7 +635,10 @@ mod tests {
             .unwrap()
             .replace_records(vec![first])
             .unwrap();
-        quick.copy_target = Some(selected);
-        assert!(matches!(quick.take_requested_index(None), Some(Err(_))));
+        quick.copy_target = Some(selected.otp_fingerprint());
+        assert!(matches!(
+            quick.take_copy_request(None, Some(&selected)),
+            Some(Err(_))
+        ));
     }
 }

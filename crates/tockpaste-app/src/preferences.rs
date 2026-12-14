@@ -71,6 +71,7 @@ pub struct Preferences {
     pub record_order: RecordOrder,
     pub hotkey: String,
     pub show_tray_icon: bool,
+    pub check_for_updates: bool,
     pub last_file: Option<PathBuf>,
     #[serde(flatten)]
     pub(crate) extra: serde_json::Map<String, serde_json::Value>,
@@ -88,6 +89,7 @@ impl Default for Preferences {
             record_order: RecordOrder::Manual,
             hotkey: "Ctrl+Alt+Y".into(),
             show_tray_icon: true,
+            check_for_updates: true,
             last_file: None,
             extra: Default::default(),
             profile: Profile::Missing,
@@ -116,6 +118,19 @@ fn legacy_preferences_use_sand_and_palette_round_trips_independently() {
         assert!(restored.appearance == Appearance::Dark);
         assert_eq!(restored.transparency, 31);
     }
+}
+
+#[test]
+fn automatic_checks_default_on_and_can_be_disabled() {
+    let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+    assert!(prefs.check_for_updates);
+    prefs.check_for_updates = false;
+    let saved = serde_json::to_string(&prefs).unwrap();
+    assert!(
+        !serde_json::from_str::<Preferences>(&saved)
+            .unwrap()
+            .check_for_updates
+    );
 }
 
 #[test]

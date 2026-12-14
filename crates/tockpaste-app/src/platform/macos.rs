@@ -149,7 +149,6 @@ const ENTRIES: &[(&str, Command)] = &[
     ("quick_panel", Command::Quick),
     ("lock", Command::Lock),
     ("settings", Command::Settings),
-    ("about", Command::About),
     ("exit", Command::Exit),
 ];
 

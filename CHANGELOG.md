@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fix a gray flash on startup and flickering or blank windows when the quick panel is open in Windows Sandbox.
+- Organize Settings into Quick access, Interface, Security, and About. Version information and licenses now open inside Settings.
+- Check GitHub Releases for portable app updates in the background or from **Settings → About**. You can disable automatic checks in Settings. Microsoft Store installations use Store updates exclusively.
 - Flush the vault directory after atomic saves on Unix. Show a warning if the filesystem cannot confirm the update.
 - Improve recognition of blurred QR images and support older Budgie installations that use the GNOME settings daemon.
 - Update the desktop UI to eframe 0.34 and use its font renderer for the native Windows tray menu. Building from source now requires Rust 1.92 or newer.

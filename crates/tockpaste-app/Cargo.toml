@@ -9,27 +9,30 @@ name = "tockpaste"
 path = "src/main.rs"
 
 [features]
-store-tools = []
+store-tools = ["eframe/glow"]
 
 [dependencies]
-eframe = { version = "0.34.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 rqrr = "0.11"
 quircs = "0.10.3"
 nokhwa-core = "0.1.9"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tempfile = "3"
 tockpaste-core = { path = "../tockpaste-core" }
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.34.3", default-features = false, features = ["accesskit", "default_fonts", "wgpu_no_default_features"] }
+wgpu = { version = "29", default-features = false, features = ["dx12"] }
 data-encoding = "2"
 getrandom = "0.3"
 nokhwa-bindings-windows = "0.4.6"
 raw-window-handle = "0.6"
-sha2 = "0.10"
 windows = { version = "0.62", features = ["ApplicationModel", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
 windows-future = "0.3"
 winreg = "0.56"
@@ -63,6 +66,7 @@ xkeysym = "0.2"
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.34.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 arboard = { version = "3", default-features = false }
 directories = "6"
 

@@ -1,6 +1,6 @@
 use super::{
-    ActionIcon, Dialog, Item, Locale, Page, PasswordEntry, TockPaste, about_id, caption, dialog_id,
-    icon_button, menu, primary_button, primary_text_color, quick_id, semibold, surface, window,
+    ActionIcon, Dialog, Item, Locale, PasswordEntry, TockPaste, caption, dialog_id, icon_button,
+    menu, primary_text_color, quick_id, semibold, surface, window,
 };
 use crate::locale::AUTO_LANGUAGE;
 use crate::palette::Palette;
@@ -200,113 +200,235 @@ fn palette_picker(ui: &mut Ui, locale: Locale, selected: &mut Palette) {
     ui.label(RichText::new(selected.label(locale)).color(ui.visuals().weak_text_color()));
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum SettingsSection {
+    #[default]
+    Quick,
+    Interface,
+    Security,
+    About,
+}
+
+impl SettingsSection {
+    const ALL: [Self; 4] = [Self::Quick, Self::Interface, Self::Security, Self::About];
+
+    fn label(self, locale: Locale) -> &'static str {
+        locale.text(match self {
+            Self::Quick => "quick_access",
+            Self::Interface => "interface",
+            Self::Security => "security",
+            Self::About => "about",
+        })
+    }
+
+    fn icon(self) -> ActionIcon {
+        match self {
+            Self::Quick => ActionIcon::Keyboard,
+            Self::Interface => ActionIcon::Theme,
+            Self::Security => ActionIcon::Shield,
+            Self::About => ActionIcon::Info,
+        }
+    }
+}
+
+fn sidebar(ui: &mut Ui, locale: Locale, selected: SettingsSection) -> SettingsSection {
+    let mut next = selected;
+    ui.spacing_mut().item_spacing.y = 5.0;
+    for section in SettingsSection::ALL {
+        let active = section == selected;
+        let label = section.label(locale);
+        let color = if active {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let text = ui.painter().layout(
+            label.to_owned(),
+            semibold(14.0),
+            color,
+            ui.available_width() - 46.0,
+        );
+        let height = (text.size().y + 14.0).max(40.0);
+        if section == SettingsSection::About {
+            ui.add_space((ui.available_height() - height).max(0.0));
+        }
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::click(),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                active,
+                label,
+            )
+        });
+        if active || response.hovered() || response.has_focus() {
+            let fill = if active {
+                ui.visuals().selection.bg_fill
+            } else {
+                ui.visuals().extreme_bg_color
+            };
+            let stroke = if response.has_focus() {
+                ui.visuals().selection.stroke
+            } else {
+                egui::Stroke::NONE
+            };
+            ui.painter()
+                .rect(rect, 9, fill, stroke, egui::StrokeKind::Inside);
+        }
+        section.icon().paint(
+            ui.painter(),
+            rect.left_center() + egui::vec2(19.0, 0.0),
+            16.0,
+            color,
+        );
+        let pos = rect.left_center() + egui::vec2(36.0, -0.5 * text.size().y);
+        ui.painter().galley(pos, text, color);
+        if response.clicked() {
+            next = section;
+        }
+    }
+    next
+}
+
 fn setting_row(ui: &mut Ui, icon: ActionIcon, label: &str, action: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
+    let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 11.0;
         ui.label(icon.text().color(ui.visuals().weak_text_color()));
-        ui.label(RichText::new(label).size(14.0));
+        let reserve = match icon {
+            ActionIcon::Keyboard | ActionIcon::Shield => 190.0,
+            _ => 54.0,
+        };
+        let width = (ui.available_width() - reserve).max(80.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 36.0),
+            Layout::left_to_right(Align::Center),
+            |ui| ui.add(egui::Label::new(RichText::new(label).size(14.0)).wrap()),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), action);
     });
+    let y = row.response.rect.bottom() + 0.5 * ui.spacing().item_spacing.y;
+    ui.painter()
+        .hline(row.response.rect.x_range(), y, ui.visuals().window_stroke);
 }
 
 impl TockPaste {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         let locale = self.locale();
-        let compact = ui.available_height() < 492.0;
-        surface(ui)
-            .inner_margin(Margin::symmetric(24, if compact { 10 } else { 18 }))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                let height =
-                    (ui.available_height() - ui.spacing().item_spacing.y - 5.0 - 38.0).max(0.0);
-                ScrollArea::vertical()
-                    .id_salt("settings-body")
-                    .max_height(height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let spacing = ui.spacing_mut();
-                        spacing.interact_size.y = 36.0;
-                        spacing.button_padding.y = if compact { 5.0 } else { 7.0 };
-                        let desktop = cfg!(any(windows, target_os = "linux", target_os = "macos"));
-                        let desktop_height = if desktop { 72.0 } else { 0.0 };
-                        let gaps = if desktop { 13.0 } else { 11.0 };
-                        spacing.item_spacing.y = if compact {
-                            ((height - 349.0 - desktop_height) / gaps).clamp(2.0, 11.0)
-                        } else {
-                            ((height - 346.0 - desktop_height) / gaps).clamp(6.0, 17.0)
-                        };
-                        ui.label(RichText::new(locale.text("application")).font(semibold(18.0)));
-                        self.application_settings(ui, locale);
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(locale.text("security")).font(semibold(18.0)));
-                        self.security_settings(ui, locale);
-                    });
-                ui.add_space(5.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_sized(
-                            [142.0, 38.0],
-                            Button::new((ActionIcon::Info.text(), locale.text("about"))),
-                        )
-                        .clicked()
-                    {
-                        self.open_about(ui.ctx());
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add_sized([100.0, 38.0], primary_button(ui, locale.text("done")))
-                            .clicked()
-                        {
-                            self.platform.cancel_hotkey_capture();
-                            self.page = Page::Entries;
-                        }
-                    });
-                });
-            });
-    }
+        surface(ui).inner_margin(Margin::ZERO).show(ui, |ui| {
+            let (bounds, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+            let compact = bounds.width() < 780.0 || bounds.height() < 460.0;
+            let split = bounds.left() + if compact { 182.0 } else { 204.0 };
+            ui.painter()
+                .vline(split, bounds.y_range(), ui.visuals().window_stroke);
+            let nav = bounds.with_max_x(split).shrink2(egui::vec2(10.0, 14.0));
+            let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(nav));
+            let next = ScrollArea::vertical()
+                .id_salt("settings-nav")
+                .auto_shrink([false, false])
+                .show(&mut menu, |ui| sidebar(ui, locale, self.settings_section))
+                .inner;
+            if self.settings_section != next {
+                self.platform.cancel_hotkey_capture();
+                self.licenses = Default::default();
+                self.settings_section = next;
+                ui.ctx().request_repaint();
+            }
 
-    fn application_settings(&mut self, ui: &mut Ui, locale: Locale) {
-        let old = self.preferences.appearance;
-        let old_palette = self.preferences.palette;
-        let mut save_transparency = false;
-        setting_row(ui, ActionIcon::Theme, locale.text("theme"), |ui| {
-            // This end-aligned row lays out its controls from right to left.
-            self.preferences.appearance = menu::segments(
-                ui,
-                old,
-                &[
-                    (Appearance::Dark, Appearance::Dark.label(locale), None),
-                    (Appearance::Light, Appearance::Light.label(locale), None),
-                    (Appearance::System, locale.text("language_auto"), None),
-                ],
+            let detail = bounds
+                .with_min_x(split)
+                .shrink(if compact { 16.0 } else { 24.0 });
+            // Keep the panel stable while each section owns its scroll and control state.
+            let mut panel = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(detail)
+                    .id_salt("settings-detail"),
             );
-        });
-        setting_row(ui, ActionIcon::Image, locale.text("palette"), |ui| {
-            palette_picker(ui, locale, &mut self.preferences.palette);
-        });
-        setting_row(ui, ActionIcon::Language, locale.text("language"), |ui| {
-            let auto = self.preferences.language == AUTO_LANGUAGE;
-            let current = if auto { AUTO_LANGUAGE } else { locale.code() };
-            let mut items = vec![Item::option(
-                AUTO_LANGUAGE,
-                locale.text("language_auto"),
-                auto,
-            )];
-            items.extend(
-                Locale::available()
-                    .map(|lang| Item::option(lang.code(), lang.name(), lang.code() == current)),
-            );
-            let label = if auto {
-                locale.text("language_auto")
-            } else {
-                locale.name()
-            };
-            if let Some(new) = menu::dropdown(ui, label, &items, LANGUAGE_WIDTH)
-                && new != current
+            if next == SettingsSection::About
+                && self.licenses.open
+                && panel.is_enabled()
+                && panel
+                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
-                self.set_language(ui.ctx(), new);
+                self.licenses.back();
+            }
+            if next == SettingsSection::About && self.licenses.open {
+                self.licenses.show(&mut panel, locale);
+            } else {
+                ScrollArea::vertical()
+                    .id_salt(("settings-body", next))
+                    .auto_shrink([false, false])
+                    .show(&mut panel, |ui| {
+                        ui.push_id(next, |ui| {
+                            ui.spacing_mut().item_spacing.y = if compact { 16.0 } else { 22.0 };
+                            ui.label(RichText::new(next.label(locale)).font(semibold(18.0)));
+                            match next {
+                                SettingsSection::Quick => self.quick_settings(ui, locale),
+                                SettingsSection::Interface => self.interface_settings(ui, locale),
+                                SettingsSection::Security => self.security_settings(ui, locale),
+                                SettingsSection::About => self.about_settings(ui, locale),
+                            }
+                        });
+                    });
             }
         });
+    }
+
+    fn about_settings(&mut self, ui: &mut Ui, locale: Locale) {
+        ui.spacing_mut().item_spacing.y = 14.0;
+        ui.horizontal(|ui| {
+            window::app_mark(ui, 48.0);
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(RichText::new("TockPaste").font(semibold(17.0)));
+                caption(
+                    ui,
+                    super::Message::new("version")
+                        .with("version", env!("CARGO_PKG_VERSION"))
+                        .render(locale),
+                );
+            });
+            if let Some(updates) = &mut self.updates {
+                ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.spacing_mut().interact_size.y = 20.0;
+                    if let Some(release) = &updates.available {
+                        super::release_link(ui, locale, release);
+                    } else if updates.checking() {
+                        caption(ui, locale.text("updates_checking"));
+                    } else {
+                        if ui.link(locale.text("updates_check")).clicked() {
+                            updates.start(ui.ctx(), true);
+                        }
+                        if let Some(key) = updates.status {
+                            let text = locale.text(key);
+                            ui.add(
+                                egui::Label::new(RichText::new(text).size(13.5).weak()).truncate(),
+                            )
+                            .on_hover_text(text);
+                        }
+                    }
+                });
+            }
+        });
+        ui.label(locale.text("about_description"));
+        if self.updates.is_some() {
+            let label = locale.text("updates_automatic");
+            setting_row(ui, ActionIcon::Download, label, |ui| {
+                if switch(ui, &mut self.preferences.check_for_updates, true, label).changed() {
+                    self.save_preferences();
+                }
+            });
+        }
+        if super::disclosure(ui, locale.text("licenses"), false) {
+            self.licenses.open = true;
+        }
+    }
+
+    fn quick_settings(&mut self, ui: &mut Ui, locale: Locale) {
         self.hotkey_setting(ui);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
@@ -386,6 +508,50 @@ impl TockPaste {
                 }
             });
         }
+    }
+
+    fn interface_settings(&mut self, ui: &mut Ui, locale: Locale) {
+        setting_row(ui, ActionIcon::Language, locale.text("language"), |ui| {
+            let auto = self.preferences.language == AUTO_LANGUAGE;
+            let current = if auto { AUTO_LANGUAGE } else { locale.code() };
+            let mut items = vec![Item::option(
+                AUTO_LANGUAGE,
+                locale.text("language_auto"),
+                auto,
+            )];
+            items.extend(
+                Locale::available()
+                    .map(|lang| Item::option(lang.code(), lang.name(), lang.code() == current)),
+            );
+            let label = if auto {
+                locale.text("language_auto")
+            } else {
+                locale.name()
+            };
+            if let Some(new) = menu::dropdown(ui, label, &items, LANGUAGE_WIDTH)
+                && new != current
+            {
+                self.set_language(ui.ctx(), new);
+            }
+        });
+        let old = self.preferences.appearance;
+        let old_palette = self.preferences.palette;
+        let mut save_transparency = false;
+        setting_row(ui, ActionIcon::Theme, locale.text("theme"), |ui| {
+            // This end-aligned row lays out its controls from right to left.
+            self.preferences.appearance = menu::segments(
+                ui,
+                old,
+                &[
+                    (Appearance::Dark, Appearance::Dark.label(locale), None),
+                    (Appearance::Light, Appearance::Light.label(locale), None),
+                    (Appearance::System, locale.text("language_auto"), None),
+                ],
+            );
+        });
+        setting_row(ui, ActionIcon::Image, locale.text("palette"), |ui| {
+            palette_picker(ui, locale, &mut self.preferences.palette);
+        });
         if self.root_frame.glass {
             setting_row(ui, ActionIcon::Layers, locale.text("transparency"), |ui| {
                 let slider = transparency_control(ui, &mut self.preferences.transparency);
@@ -411,7 +577,6 @@ impl TockPaste {
             self.preferences.appearance.apply(ui.ctx());
             ui.ctx().request_repaint_of(quick_id());
             ui.ctx().request_repaint_of(dialog_id());
-            ui.ctx().request_repaint_of(about_id());
             self.save_preferences();
         }
     }
@@ -516,7 +681,7 @@ impl TockPaste {
         setting_row(
             ui,
             ActionIcon::Keyboard,
-            locale.text("quick_access"),
+            locale.text("quick_shortcut"),
             |ui| {
                 #[cfg(target_os = "linux")]
                 if self.platform.hotkey_pending() {
@@ -588,6 +753,141 @@ impl TockPaste {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Page;
+
+    #[test]
+    fn settings_sidebar_navigates_at_minimum_size_in_each_language() {
+        for locale in Locale::available() {
+            let ctx = egui::Context::default();
+            let mut app = TockPaste::new(
+                &ctx,
+                crate::preferences::Preferences {
+                    language: locale.code().into(),
+                    show_tray_icon: false,
+                    hotkey: String::new(),
+                    ..Default::default()
+                },
+            );
+            app.path = None;
+            app.page = Page::Settings;
+            app.root_frame.glass = true;
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            {
+                app.autostart = Some(Ok(false));
+            }
+            let render = |app: &mut TockPaste, events| {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(690.0, 420.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |root| {
+                        egui::CentralPanel::default().show_inside(root, |ui| app.settings(ui));
+                    },
+                );
+                // egui marks unstable widget IDs with a red outline for a single frame.
+                for shape in &output.shapes {
+                    if let egui::Shape::Rect(rect) = &shape.shape {
+                        assert_ne!(
+                            rect.stroke.color,
+                            Color32::RED,
+                            "{}: {:?} {:?}",
+                            locale.code(),
+                            app.settings_section,
+                            rect.rect
+                        );
+                    }
+                }
+                output
+            };
+            let find = |frame: &egui::FullOutput, key| {
+                let label = locale.text(key);
+                let shape = frame.shapes.iter().find(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label && !t.galley.elided)
+                }).unwrap_or_else(|| panic!("{}: missing {key}", locale.code()));
+                let rect = shape.shape.visual_bounding_rect();
+                assert!(
+                    shape.clip_rect.expand(2.0).contains_rect(rect),
+                    "{}: {key} {rect:?} outside {:?}",
+                    locale.code(),
+                    shape.clip_rect
+                );
+                rect.center()
+            };
+            let mut frame = render(&mut app, vec![]);
+            find(&frame, "quick_shortcut");
+            for (section, labels) in [
+                (
+                    "interface",
+                    &["language", "theme", "palette", "transparency"][..],
+                ),
+                ("security", &["quick_needs_vault"]),
+                (
+                    "about",
+                    &[
+                        "about_description",
+                        "updates_automatic",
+                        "updates_check",
+                        "licenses",
+                    ],
+                ),
+                ("quick_access", &["quick_shortcut"]),
+            ] {
+                let pos = find(&frame, section);
+                let click = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                render(&mut app, vec![egui::Event::PointerMoved(pos), click(true)]);
+                render(&mut app, vec![click(false)]);
+                frame = render(&mut app, vec![]);
+                for &key in labels {
+                    find(&frame, key);
+                }
+                if section == "about" {
+                    let anchors = |frame: &egui::FullOutput| {
+                        [
+                            "updates_check",
+                            "about_description",
+                            "updates_automatic",
+                            "licenses",
+                        ]
+                        .map(|key| find(frame, key))
+                    };
+                    let initial = anchors(&frame);
+                    for status in ["updates_current", "updates_failed"] {
+                        app.updates.as_mut().unwrap().status = Some(status);
+                        frame = render(&mut app, vec![]);
+                        find(&frame, status);
+                        assert_eq!(anchors(&frame), initial, "{}: {status}", locale.code());
+                    }
+                }
+            }
+            assert!(app.page == Page::Settings);
+            if locale.code() == "ru" {
+                // Both sections have three rows on Windows with an open vault.
+                let dir = tempfile::tempdir().unwrap();
+                app.vault = Some(
+                    tockpaste_core::Vault::create(
+                        &dir.path().join("test.tockpaste"),
+                        "test password",
+                        dir.path().join("locks"),
+                    )
+                    .unwrap(),
+                );
+                app.settings_section = SettingsSection::Security;
+                let unlocked = render(&mut app, vec![]);
+                find(&unlocked, "master_password");
+                drop(app.vault.take());
+            }
+        }
+    }
 
     #[test]
     fn language_selector_displays_the_full_language_name() {

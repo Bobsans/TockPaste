@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use data_encoding::{BASE32, BASE32_NOPAD};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use totp_rs::TOTP;
 use url::Url;
@@ -59,6 +60,15 @@ pub struct Record {
     account: String,
     title: String,
     secret: Vec<u8>,
+    #[zeroize(skip)]
+    parameters: Parameters,
+}
+
+#[derive(ZeroizeOnDrop)]
+pub(crate) struct RecordFields {
+    service: Option<String>,
+    account: Option<String>,
+    title: Option<String>,
     #[zeroize(skip)]
     parameters: Parameters,
 }
@@ -158,6 +168,23 @@ impl Record {
             && self.secret == other.secret
     }
 
+    /// Match a pending selection across unlocks without retaining its secret.
+    pub fn otp_fingerprint(&self) -> Zeroizing<[u8; 32]> {
+        let mut hash = Sha256::new();
+        for field in [
+            self.service.as_bytes(),
+            self.account.as_bytes(),
+            self.parameters.algorithm.label().as_bytes(),
+        ] {
+            hash.update((field.len() as u64).to_le_bytes());
+            hash.update(field);
+        }
+        hash.update([self.parameters.digits]);
+        hash.update(self.parameters.period.to_le_bytes());
+        hash.update(&self.secret);
+        Zeroizing::new(hash.finalize().into())
+    }
+
     pub fn from_uri(uri: &str) -> Result<Self, RecordError> {
         if uri.len() > 8192 {
             return Err(RecordError::Uri);
@@ -221,13 +248,40 @@ impl Record {
         title: &str,
         parameters: Parameters,
     ) -> Result<(), RecordError> {
+        self.replace_fields(service, account, title, parameters)?;
+        Ok(())
+    }
+
+    pub(crate) fn replace_fields(
+        &mut self,
+        service: &str,
+        account: &str,
+        title: &str,
+        parameters: Parameters,
+    ) -> Result<RecordFields, RecordError> {
         let (service, account, title) = (service.trim(), account.trim(), title.trim());
         Self::validate_fields(service, account, title, &self.secret, parameters)?;
-        self.service = service.into();
-        self.account = account.into();
-        self.title = title.into();
-        self.parameters = parameters;
-        Ok(())
+        let mut fields = RecordFields {
+            service: (self.service != service).then(|| service.into()),
+            account: (self.account != account).then(|| account.into()),
+            title: (self.title != title).then(|| title.into()),
+            parameters,
+        };
+        self.swap_fields(&mut fields);
+        Ok(fields)
+    }
+
+    pub(crate) fn swap_fields(&mut self, fields: &mut RecordFields) {
+        for (current, replacement) in [
+            (&mut self.service, &mut fields.service),
+            (&mut self.account, &mut fields.account),
+            (&mut self.title, &mut fields.title),
+        ] {
+            if let Some(value) = replacement {
+                std::mem::swap(current, value);
+            }
+        }
+        std::mem::swap(&mut self.parameters, &mut fields.parameters);
     }
 
     fn validate_fields(
@@ -289,10 +343,13 @@ impl Record {
     }
 
     pub fn matches(&self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
+        self.matches_lowercase(&query.trim().to_lowercase())
+    }
+
+    pub fn matches_lowercase(&self, query: &str) -> bool {
         [&self.service, &self.account, &self.title]
             .into_iter()
-            .any(|field| field.to_lowercase().contains(&query))
+            .any(|field| field.to_lowercase().contains(query))
     }
 
     pub fn remaining(&self, unix_seconds: u64) -> u64 {
@@ -389,6 +446,90 @@ mod tests {
             assert_eq!(record.code_at(1_111_111_109).as_str(), second);
             assert_eq!(record.remaining(59), 1);
             assert_eq!(record.remaining(60), 30);
+        }
+    }
+
+    #[test]
+    fn editing_only_swaps_changed_strings_and_can_restore_them() {
+        let mut record = Record::from_base32(
+            "Example",
+            "Alice",
+            "Original",
+            "JBSWY3DPEHPK3PXP",
+            Parameters::default(),
+        )
+        .unwrap();
+        let allocations = |r: &Record| [r.service.as_ptr(), r.account.as_ptr(), r.title.as_ptr()];
+        let original = allocations(&record);
+        let params = Parameters {
+            digits: 8,
+            ..Default::default()
+        };
+        let mut previous = record
+            .replace_fields(" Example ", "Alice", "", params)
+            .unwrap();
+        assert!(previous.service.is_none() && previous.account.is_none());
+        assert_eq!(previous.title.as_deref(), Some("Original"));
+        assert_eq!(&allocations(&record)[..2], &original[..2]);
+        assert!(record.title().is_empty());
+        record.swap_fields(&mut previous);
+        assert_eq!(allocations(&record), original);
+        assert_eq!(record.title(), "Original");
+        assert_eq!(record.parameters().digits, 6);
+        record
+            .update("Example", "Alice", "Original", params)
+            .unwrap();
+        assert_eq!(allocations(&record), original);
+        assert_eq!(record.parameters().digits, 8);
+    }
+
+    #[test]
+    fn selection_fingerprint_tracks_otp_identity_but_ignores_titles() {
+        let make = |service, account, title, secret, parameters| {
+            Record::from_base32(service, account, title, secret, parameters).unwrap()
+        };
+        let secret = "JBSWY3DPEHPK3PXP";
+        let params = Parameters::default();
+        let original = make("ab", "c", "", secret, params);
+        for other in [
+            make("ab", "c", "renamed", secret, params),
+            make("a", "bc", "", secret, params),
+            make("ab", "c", "", "AAAAAAAAAAAAAAAA", params),
+            make(
+                "ab",
+                "c",
+                "",
+                secret,
+                Parameters {
+                    digits: 8,
+                    ..params
+                },
+            ),
+            make(
+                "ab",
+                "c",
+                "",
+                secret,
+                Parameters {
+                    period: 60,
+                    ..params
+                },
+            ),
+            make(
+                "ab",
+                "c",
+                "",
+                secret,
+                Parameters {
+                    algorithm: Algorithm::Sha256,
+                    ..params
+                },
+            ),
+        ] {
+            assert_eq!(
+                original.otp_fingerprint() == other.otp_fingerprint(),
+                original.same_otp(&other)
+            );
         }
     }
 

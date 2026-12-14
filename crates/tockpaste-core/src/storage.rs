@@ -1,9 +1,9 @@
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, Payload};
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use aes_gcm::{AeadInPlace, Aes256Gcm, KeyInit, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,7 +12,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::record::StoredRecord;
-use crate::{Record, RecordError};
+use crate::{Parameters, Record, RecordError};
 
 const MAGIC: &[u8; 8] = b"TOCKPAST";
 const VERSION: u8 = 1;
@@ -62,8 +62,8 @@ struct Contents<T = Record> {
 }
 
 #[derive(Serialize)]
-struct ContentsRef<'a> {
-    records: &'a [Record],
+struct ContentsRef<'a, T> {
+    records: &'a [T],
     access: AccessMode,
 }
 
@@ -281,6 +281,115 @@ impl Vault {
         Ok(())
     }
 
+    fn save_records(&mut self) -> Result<(), StorageError> {
+        let saved = encrypt(
+            &self.key,
+            &self.salt,
+            &self.contents.records,
+            self.contents.access,
+        )?;
+        self.commit(saved)
+    }
+
+    /// Consume the candidate on success, returning it to the caller on failure.
+    pub fn add_record(&mut self, candidate: &mut Option<Record>) -> Result<(), StorageError> {
+        if self.contents.records.len() >= MAX_RECORDS {
+            return Err(StorageError::TooLarge);
+        }
+        self.contents
+            .records
+            .push(candidate.take().ok_or(StorageError::Changed)?);
+        if let Err(error) = self.save_records() {
+            *candidate = self.contents.records.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn edit_record(
+        &mut self,
+        index: usize,
+        service: &str,
+        account: &str,
+        title: &str,
+        parameters: Parameters,
+    ) -> Result<(), StorageError> {
+        let record = self
+            .contents
+            .records
+            .get_mut(index)
+            .ok_or(StorageError::Changed)?;
+        let mut previous = record.replace_fields(service, account, title, parameters)?;
+        if let Err(error) = self.save_records() {
+            self.contents.records[index].swap_fields(&mut previous);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn remove_record(&mut self, index: usize) -> Result<(), StorageError> {
+        if index >= self.contents.records.len() {
+            return Err(StorageError::Changed);
+        }
+        let removed = self.contents.records.remove(index);
+        if let Err(error) = self.save_records() {
+            self.contents.records.insert(index, removed);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn move_record(&mut self, from: usize, to: usize) -> Result<(), StorageError> {
+        let records = &mut self.contents.records;
+        if from >= records.len() || to >= records.len() {
+            return Err(StorageError::Changed);
+        }
+        if from == to {
+            return Ok(());
+        }
+        let moved = records.remove(from);
+        records.insert(to, moved);
+        if let Err(error) = self.save_records() {
+            let moved = self.contents.records.remove(to);
+            self.contents.records.insert(from, moved);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Append ordered, distinct positions. Leave the entire draft intact on failure.
+    pub fn append_selected(
+        &mut self,
+        draft: &mut Vec<Record>,
+        indices: &[usize],
+    ) -> Result<(), StorageError> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        let records = &mut self.contents.records;
+        if indices.len() > MAX_RECORDS - records.len() {
+            return Err(StorageError::TooLarge);
+        }
+        if indices.last().is_some_and(|&i| i >= draft.len()) || !indices.is_sorted_by(|a, b| a < b)
+        {
+            return Err(StorageError::Changed);
+        }
+        records.reserve(indices.len());
+        let staged: Vec<_> = records
+            .iter()
+            .chain(indices.iter().map(|&i| &draft[i]))
+            .collect();
+        let saved = encrypt(&self.key, &self.salt, &staged, self.contents.access)?;
+        self.commit(saved)?;
+        let mut selected = indices.iter().copied().peekable();
+        for (i, record) in draft.drain(..).enumerate() {
+            if selected.next_if_eq(&i).is_some() {
+                self.contents.records.push(record);
+            }
+        }
+        Ok(())
+    }
+
     pub fn set_access_mode(&mut self, access: AccessMode) -> Result<(), StorageError> {
         if access != self.contents.access {
             let saved = encrypt(&self.key, &self.salt, &self.contents.records, access)?;
@@ -311,11 +420,8 @@ impl Vault {
 
     pub fn save_backup(&self, destination: &Path) -> Result<(), StorageError> {
         let destination = absolute_destination(destination)?;
-        let bytes = read_file(&self.path)?;
-        if bytes != self.saved {
-            return Err(StorageError::Changed);
-        }
-        match write_atomic(&destination, &bytes, None, &self.lock_directory)? {
+        verify_snapshot(&self.path, &self.saved)?;
+        match write_atomic(&destination, &self.saved, None, &self.lock_directory)? {
             WriteStatus::Complete => Ok(()),
             WriteStatus::SyncUnconfirmed => Err(StorageError::SyncUnconfirmed),
         }
@@ -361,11 +467,40 @@ fn validate_records(records: &[Record]) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>, StorageError> {
+fn open_vault_file(path: &Path) -> Result<File, StorageError> {
     let file = File::open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(StorageError::Format);
     }
+    if metadata.len() > MAX_FILE_LEN as u64 {
+        return Err(StorageError::TooLarge);
+    }
+    Ok(file)
+}
+
+fn verify_snapshot(path: &Path, mut expected: &[u8]) -> Result<(), StorageError> {
+    let mut reader = BufReader::with_capacity(64 * 1024, open_vault_file(path)?);
+    loop {
+        let chunk = match reader.fill_buf() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if chunk.is_empty() {
+            return if expected.is_empty() {
+                Ok(())
+            } else {
+                Err(StorageError::Changed)
+            };
+        }
+        expected = expected.strip_prefix(chunk).ok_or(StorageError::Changed)?;
+        let len = chunk.len();
+        reader.consume(len);
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, StorageError> {
+    let file = open_vault_file(path)?;
     let mut contents = Vec::new();
     file.take((MAX_FILE_LEN + 1) as u64)
         .read_to_end(&mut contents)?;
@@ -394,36 +529,60 @@ fn derive(password: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, Storag
     Ok(key)
 }
 
-fn encrypt(
+// Count the exact JSON size without retaining any plaintext. A growing Vec can
+// release an old allocation before its Zeroizing guard can wipe it.
+#[derive(Default)]
+struct JsonSize(usize);
+
+impl Write for JsonSize {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(data.len());
+        if self.0 > MAX_FILE_LEN - HEADER_LEN - TAG_LEN {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encrypt<T: Serialize>(
     key: &[u8; 32],
     salt: &[u8; 16],
-    records: &[Record],
+    records: &[T],
     access: AccessMode,
 ) -> Result<Vec<u8>, StorageError> {
-    let plaintext = Zeroizing::new(
-        serde_json::to_vec(&ContentsRef { records, access })
-            .map_err(|_| StorageError::Encryption)?,
-    );
-    if plaintext.len() > MAX_FILE_LEN - HEADER_LEN - TAG_LEN {
-        return Err(StorageError::TooLarge);
-    }
+    let contents = ContentsRef { records, access };
+    let mut size = JsonSize::default();
+    serde_json::to_writer(&mut size, &contents).map_err(|error| {
+        if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+            StorageError::TooLarge
+        } else {
+            StorageError::Encryption
+        }
+    })?;
     let nonce = random::<12>()?;
-    let mut bytes = Vec::with_capacity(HEADER_LEN + plaintext.len() + TAG_LEN);
-    bytes.extend_from_slice(MAGIC);
-    bytes.push(VERSION);
-    bytes.extend_from_slice(salt);
-    bytes.extend_from_slice(&nonce);
-    let ciphertext = Aes256Gcm::new(key.into())
-        .encrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &plaintext,
-                aad: &bytes,
-            },
-        )
+    let mut bytes = Zeroizing::new(vec![0u8; HEADER_LEN + size.0 + TAG_LEN]);
+    let (header, body) = bytes.split_at_mut(HEADER_LEN);
+    header[..MAGIC.len()].copy_from_slice(MAGIC);
+    header[MAGIC.len()] = VERSION;
+    header[SALT_START..NONCE_START].copy_from_slice(salt);
+    header[NONCE_START..].copy_from_slice(&nonce);
+    let (plaintext, tag_out) = body.split_at_mut(size.0);
+    // A slice cannot grow even if a serializer changes its output between passes.
+    let mut remaining = &mut *plaintext;
+    serde_json::to_writer(&mut remaining, &contents).map_err(|_| StorageError::Encryption)?;
+    if !remaining.is_empty() {
+        return Err(StorageError::Encryption);
+    }
+    let tag = Aes256Gcm::new(key.into())
+        .encrypt_in_place_detached(Nonce::from_slice(&nonce), header, plaintext)
         .map_err(|_| StorageError::Encryption)?;
-    bytes.extend_from_slice(&ciphertext);
-    Ok(bytes)
+    tag_out.copy_from_slice(&tag);
+    // Transfer only ciphertext out of the guard. On any failure it wipes the buffer.
+    Ok(std::mem::take(&mut *bytes))
 }
 
 fn absolute_destination(path: &Path) -> Result<PathBuf, StorageError> {
@@ -528,9 +687,7 @@ fn replace_snapshot(
     // All profiles contend on the destination, not just their own lock directory.
     // Read by name after locking: another writer might have replaced the old inode.
     let _guard = lock_destination(path)?;
-    if read_file(path)? != expected {
-        return Err(StorageError::Changed);
-    }
+    verify_snapshot(path, expected)?;
     let current = std::fs::symlink_metadata(path)?;
     if !current.is_file() {
         return Err(StorageError::Changed);
@@ -576,6 +733,87 @@ fn remove_empty_legacy_lock(path: &Path) {
 mod tests {
     use super::*;
     use crate::Parameters;
+
+    #[test]
+    fn snapshot_comparison_checks_every_chunk_and_both_ends() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("snapshot");
+        let mut data = vec![42; 2 * 64 * 1024 + 3];
+        std::fs::write(&path, &data).unwrap();
+        verify_snapshot(&path, &data).unwrap();
+        for i in [0, 65535, 65536, data.len() - 1] {
+            data[i] ^= 1;
+            assert!(matches!(
+                verify_snapshot(&path, &data),
+                Err(StorageError::Changed)
+            ));
+            data[i] ^= 1;
+        }
+        assert!(matches!(
+            verify_snapshot(&path, &data[..65536]),
+            Err(StorageError::Changed)
+        ));
+        data.push(0);
+        assert!(matches!(
+            verify_snapshot(&path, &data),
+            Err(StorageError::Changed)
+        ));
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_FILE_LEN as u64 + 1)
+            .unwrap();
+        assert!(matches!(
+            verify_snapshot(&path, &data),
+            Err(StorageError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn fixed_buffer_accounts_for_escaped_json_and_rejects_excess_data() {
+        let records = [Record::from_base32(
+            "Example",
+            "Alice",
+            r#"Quote " and backslash \ and 日本語"#,
+            "JBSWY3DPEHPK3PXP",
+            Parameters::default(),
+        )
+        .unwrap()];
+        let access = AccessMode::EveryRequest;
+        let expected = Zeroizing::new(
+            serde_json::to_vec(&ContentsRef {
+                records: &records,
+                access,
+            })
+            .unwrap(),
+        );
+        let key = [5; 32];
+        let encrypted = encrypt(&key, &[3; 16], &records, access).unwrap();
+        assert_eq!(encrypted.len(), HEADER_LEN + expected.len() + TAG_LEN);
+        let decrypted = Zeroizing::new(
+            Aes256Gcm::new((&key).into())
+                .decrypt(
+                    Nonce::from_slice(&encrypted[NONCE_START..HEADER_LEN]),
+                    Payload {
+                        msg: &encrypted[HEADER_LEN..],
+                        aad: &encrypted[..HEADER_LEN],
+                    },
+                )
+                .unwrap(),
+        );
+        assert!(decrypted.as_slice() == expected.as_slice());
+        let mut size = JsonSize(MAX_FILE_LEN - HEADER_LEN - TAG_LEN - 1);
+        size.write_all(b"x").unwrap();
+        assert_eq!(
+            size.write_all(b"x").unwrap_err().kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        let block = "x".repeat(4096);
+        let oversized = vec![block.as_str(); MAX_FILE_LEN / block.len()];
+        assert!(matches!(
+            encrypt(&key, &[3; 16], &oversized, access),
+            Err(StorageError::TooLarge)
+        ));
+    }
 
     #[test]
     fn invalid_record_and_malformed_file_keep_distinct_errors() {
@@ -666,6 +904,97 @@ mod tests {
             };
             assert_eq!(std::fs::read_to_string(path.as_path()).unwrap(), winner);
         });
+    }
+
+    #[test]
+    fn record_changes_roll_back_on_conflict_and_move_buffers_on_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("changes.tockpaste");
+        let locks = directory.path().join("locks");
+        let mut vault = Vault::create(&path, "test", locks.clone()).unwrap();
+        let record = |name| {
+            Record::from_base32(
+                "Service",
+                name,
+                "",
+                "JBSWY3DPEHPK3PXP",
+                Parameters::default(),
+            )
+            .unwrap()
+        };
+        vault
+            .replace_records(vec![record("a"), record("b"), record("c")])
+            .unwrap();
+        let first = vault.records()[0].account().as_ptr();
+        let mut incoming = vec![record("skip"), record("d"), record("skip"), record("e")];
+        let fourth = incoming[1].account().as_ptr();
+        let updated = Parameters {
+            digits: 8,
+            ..Default::default()
+        };
+        let guard = lock_destination(&path).unwrap();
+        let mut candidate = Some(record("pending"));
+        assert!(matches!(
+            vault.add_record(&mut candidate),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(candidate.unwrap().account(), "pending");
+        assert!(matches!(
+            vault.edit_record(1, "New", "renamed", "Title", updated),
+            Err(StorageError::Changed)
+        ));
+        assert!(matches!(vault.remove_record(1), Err(StorageError::Changed)));
+        assert!(matches!(
+            vault.move_record(0, 2),
+            Err(StorageError::Changed)
+        ));
+        assert!(matches!(
+            vault.move_record(2, 0),
+            Err(StorageError::Changed)
+        ));
+        assert!(matches!(
+            vault.append_selected(&mut incoming, &[1, 3]),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(incoming.len(), 4);
+        assert_eq!(incoming[1].account().as_ptr(), fourth);
+        assert_eq!(
+            vault
+                .records()
+                .iter()
+                .map(Record::account)
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert!(vault.records()[1].same_otp(&record("b")));
+        assert!(vault.records()[1].title().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), vault.saved);
+        drop(guard);
+
+        assert!(vault.append_selected(&mut incoming, &[1, 1]).is_err());
+        assert!(vault.append_selected(&mut incoming, &[4]).is_err());
+        vault.append_selected(&mut incoming, &[1, 3]).unwrap();
+        assert!(incoming.is_empty());
+        assert_eq!(vault.records()[3].account().as_ptr(), fourth);
+        vault
+            .edit_record(1, "New", "renamed", "Title", updated)
+            .unwrap();
+        vault.move_record(0, 2).unwrap();
+        vault.remove_record(1).unwrap();
+        assert_eq!(vault.records()[1].account().as_ptr(), first);
+        let reopened = Vault::open(&path, "test", locks).unwrap();
+        assert_eq!(
+            reopened
+                .records()
+                .iter()
+                .map(Record::account)
+                .collect::<Vec<_>>(),
+            ["renamed", "a", "d", "e"]
+        );
+        let edited = &reopened.records()[0];
+        assert_eq!(edited.title(), "Title");
+        assert_eq!(edited.parameters().digits, 8);
+        assert_eq!(edited.code_at(59).len(), 8);
     }
 
     #[test]

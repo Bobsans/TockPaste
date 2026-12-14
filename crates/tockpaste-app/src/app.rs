@@ -23,7 +23,7 @@ mod store_screenshots;
 use jobs::Job;
 pub use jobs::UnlockTarget;
 use quick::CopyToast;
-pub use quick::{MainFocus, Quick};
+pub use quick::{MainFocus, Quick, WaitForCode};
 pub use records::{ImportSource, RecordDraft};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,11 +90,13 @@ pub struct TockPaste {
     pub root_frame: NativeFrame,
     pub dialog_frame: NativeFrame,
     pub quick_frame: NativeFrame,
-    pub about_frame: Option<NativeFrame>,
+    pub settings_section: crate::views::SettingsSection,
     pub licenses: crate::views::Licenses,
+    pub updates: Option<crate::updates::Checker>,
     #[cfg(windows)]
     pub tray_menu: Option<crate::views::tray::TrayMenu>,
     copy_toast: Option<CopyToast>,
+    pub pending_copy: Option<WaitForCode>,
     pub copied: Option<(usize, Instant)>,
     job: Option<Job>,
     startup_commands: Vec<Command>,
@@ -164,11 +166,13 @@ impl TockPaste {
             root_frame: NativeFrame::default(),
             dialog_frame: NativeFrame::default(),
             quick_frame: NativeFrame::default(),
-            about_frame: None,
+            settings_section: Default::default(),
             licenses: Default::default(),
+            updates: crate::updates::Checker::portable(),
             #[cfg(windows)]
             tray_menu: None,
             copy_toast: None,
+            pending_copy: None,
             copied: None,
             job: None,
             startup_commands,
@@ -192,11 +196,7 @@ impl TockPaste {
         self.platform.set_tray_locale(self.locale);
         self.save_preferences();
         ctx.request_repaint();
-        for id in [
-            crate::views::quick_id(),
-            crate::views::dialog_id(),
-            crate::views::about_id(),
-        ] {
+        for id in [crate::views::quick_id(), crate::views::dialog_id()] {
             ctx.request_repaint_of(id);
         }
     }
@@ -313,6 +313,10 @@ impl TockPaste {
     pub fn show_root(&mut self, ctx: &egui::Context) {
         #[cfg(target_os = "macos")]
         self.platform.set_dock_visible(true);
+        #[cfg(windows)]
+        if self.waiting_for_main {
+            self.root_frame.cloak(false);
+        }
         self.waiting_for_main = false;
         self.root_visible = true;
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
@@ -322,17 +326,6 @@ impl TockPaste {
         );
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         self.platform.repaint_main(ctx);
-    }
-
-    pub fn open_about(&mut self, ctx: &egui::Context) {
-        let id = crate::views::about_id();
-        if self.about_frame.is_some() {
-            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
-        } else {
-            window::forget_child_position(ctx, id);
-            self.licenses = Default::default();
-            self.about_frame = Some(NativeFrame::at_cursor());
-        }
     }
 
     pub fn main_focus(&self, ctx: &egui::Context) -> MainFocus {
@@ -359,6 +352,9 @@ impl TockPaste {
     }
 
     fn hide_main(&mut self, ctx: &egui::Context) {
+        if self.quick.is_none() {
+            self.pending_copy = None;
+        }
         #[cfg(target_os = "linux")]
         if crate::platform::window_backend() == Ok(crate::platform::WindowBackend::Wayland) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -387,7 +383,6 @@ impl TockPaste {
 
     pub(crate) fn quit(&mut self, ctx: &egui::Context) {
         self.lock();
-        self.about_frame = None;
         self.exiting = true;
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         self.platform.repaint_main(ctx);
@@ -424,6 +419,9 @@ impl TockPaste {
         if self.exiting {
             return;
         }
+        if let Some(updates) = &mut self.updates {
+            updates.tick(ctx, self.preferences.check_for_updates);
+        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if self.page != Page::Settings
             || ctx.input(|i| {
@@ -447,6 +445,11 @@ impl TockPaste {
         let mut commands = std::mem::take(&mut self.startup_commands);
         commands.extend(self.platform.poll());
         if !self.root_visible && ctx.cumulative_frame_nr() == 0 {
+            // eframe shows the root after its first present, before processing
+            // Visible(false). Keep that empty frame off the desktop when the
+            // first action after background login opens only a child window.
+            #[cfg(windows)]
+            self.root_frame.cloak(true);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         for command in commands {
@@ -480,7 +483,6 @@ impl TockPaste {
                 }
                 Command::Quick => self.open_quick(ctx),
                 Command::Lock => self.lock(),
-                Command::About => self.open_about(ctx),
                 Command::Exit => {
                     self.quit(ctx);
                     return;
@@ -506,6 +508,10 @@ impl TockPaste {
             } else if self.platform.can_run_in_background() {
                 self.close_main(ctx);
             }
+        }
+        // An occluded root still runs logic, but skips the entries view.
+        if self.quick.is_none() && ctx.input(|i| i.viewport().visible() == Some(false)) {
+            self.poll_copy(ctx);
         }
     }
 
@@ -602,7 +608,7 @@ impl Desktop {
         }
     }
 
-    fn show_children(&self, ctx: &egui::Context, mut root_ui: Option<&mut egui::Ui>) {
+    fn show_children(&self, ctx: &egui::Context, root_ui: Option<&mut egui::Ui>) {
         self.0.borrow_mut().update_children(ctx);
         #[cfg(not(windows))]
         self.0.borrow_mut().render_copy_toast(ctx);
@@ -611,24 +617,18 @@ impl Desktop {
             app.quick_viewport(ctx)
                 .map(|builder| (builder, app.quick_frame.is_shown()))
         };
+        #[cfg(windows)]
+        let mut root_ui = root_ui;
+        #[cfg(windows)]
+        let quick_ui = root_ui.as_deref_mut();
+        #[cfg(not(windows))]
+        let quick_ui = root_ui;
         self.show_independent(
             ctx,
-            root_ui.as_deref_mut(),
+            quick_ui,
             crate::views::quick_id(),
             quick,
             TockPaste::paint_quick,
-        );
-        let about = self.0.borrow().about_viewport(ctx);
-        #[cfg(windows)]
-        let about_ui = root_ui.as_deref_mut();
-        #[cfg(not(windows))]
-        let about_ui = root_ui;
-        self.show_independent(
-            ctx,
-            about_ui,
-            crate::views::about_id(),
-            about,
-            TockPaste::paint_about,
         );
         #[cfg(windows)]
         {

@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align2, Color32, FontData, FontFamily, FontId, RichText};
+use eframe::egui::{self, Color32, FontData, FontFamily, FontId, RichText};
 
 pub(crate) const FONT: &[u8] = include_bytes!("../../assets/lucide.ttf");
 const LUCIDE: &str = "Lucide";
@@ -190,12 +190,9 @@ impl ActionIcon {
         size: f32,
         color: Color32,
     ) {
-        painter.text(
-            center,
-            Align2::CENTER_CENTER,
-            self.glyph(),
-            Self::font(size),
-            color,
-        );
+        // Center the visible glyph, independent of font bearings and layout direction.
+        let glyph = painter.layout_no_wrap(self.glyph().to_string(), Self::font(size), color);
+        let origin = center - glyph.mesh_bounds.center().to_vec2();
+        painter.galley(origin, glyph, color);
     }
 }

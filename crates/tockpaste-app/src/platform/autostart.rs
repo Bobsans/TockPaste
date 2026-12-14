@@ -5,10 +5,6 @@ mod registration {
     use super::*;
     use std::{ffi::OsString, path::Path};
     use windows::ApplicationModel::{StartupTask, StartupTaskState};
-    use windows_sys::Win32::{
-        Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER},
-        Storage::Packaging::Appx::GetCurrentPackageFullName,
-    };
     use winreg::{
         RegKey,
         enums::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE},
@@ -21,16 +17,13 @@ mod registration {
     // The MSIX installation directory changes on every update. Windows tracks
     // the manifest task by ID, while portable copies still use the Run key.
     fn packaged_task() -> io::Result<Option<StartupTask>> {
-        let mut length = 0;
-        // SAFETY: A null buffer and zero capacity query only the required length.
-        match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
-            APPMODEL_ERROR_NO_PACKAGE => Ok(None),
-            ERROR_INSUFFICIENT_BUFFER => StartupTask::GetAsync(&TASK_ID.into())
-                .and_then(|op| op.join())
-                .map(Some)
-                .map_err(io::Error::other),
-            error => Err(io::Error::from_raw_os_error(error as i32)),
+        if !crate::platform::is_packaged()? {
+            return Ok(None);
         }
+        StartupTask::GetAsync(&TASK_ID.into())
+            .and_then(|op| op.join())
+            .map(Some)
+            .map_err(io::Error::other)
     }
 
     fn is_enabled(state: StartupTaskState) -> bool {

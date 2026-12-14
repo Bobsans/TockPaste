@@ -620,6 +620,22 @@ impl NativeFrame {
         self.last.map(|(handle, _)| handle)
     }
 
+    #[cfg(windows)]
+    pub fn cloak(&self, hidden: bool) {
+        use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+        if let Some(handle) = self.handle() {
+            let value = i32::from(hidden);
+            unsafe {
+                DwmSetWindowAttribute(
+                    handle as _,
+                    DWMWA_CLOAK as u32,
+                    (&value as *const i32).cast(),
+                    size_of::<i32>() as u32,
+                );
+            }
+        }
+    }
+
     pub fn root(&mut self, frame: &eframe::Frame, dark: bool) {
         #[cfg(windows)]
         {
@@ -668,9 +684,7 @@ impl NativeFrame {
         let _ = (title, owner);
         if !self.shown {
             #[cfg(target_os = "linux")]
-            if ctx.viewport_id() != crate::views::about_id() {
-                crate::platform::skip_taskbar(title);
-            }
+            crate::platform::skip_taskbar(title);
             self.shown = true;
             // eframe processes child viewport commands after swapping its first painted frame.
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));

@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use tockpaste_core::{Parameters, Record, StorageError};
 use zeroize::Zeroizing;
 
@@ -43,35 +41,27 @@ impl RecordDraft {
 
     pub fn edit(index: usize, record: &Record) -> Self {
         let mut draft = Self::new();
-        draft.load_record(record.clone());
+        draft.load_fields(record);
         draft.edit_index = Some(index);
         draft
     }
 
     pub fn load_record(&mut self, record: Record) {
+        self.load_fields(&record);
+        self.preview = Some(record);
+    }
+
+    fn load_fields(&mut self, record: &Record) {
         self.service = record.service().into();
         self.account = record.account().into();
         self.title = record.title().into();
         self.parameters = record.parameters();
         self.input = Zeroizing::default();
-        self.preview = Some(record);
         self.advanced = true;
     }
 
-    pub fn record(&self) -> Result<Record, tockpaste_core::RecordError> {
-        if let Some(record) = &self.preview {
-            let mut record = record.clone();
-            record.update(&self.service, &self.account, &self.title, self.parameters)?;
-            Ok(record)
-        } else {
-            Record::from_base32(
-                &self.service,
-                &self.account,
-                &self.title,
-                &self.input,
-                self.parameters,
-            )
-        }
+    pub fn has_secret(&self) -> bool {
+        self.edit_index.is_some() || self.preview.is_some()
     }
 }
 
@@ -82,22 +72,25 @@ pub enum ImportSource {
     Qr,
 }
 
-fn merge_import<'a>(
-    existing: &'a [Record],
-    imported: &[Record],
-) -> Result<Cow<'a, [Record]>, StorageError> {
-    let mut records = Cow::Borrowed(existing);
+fn import_indices(existing: &[Record], imported: &[Record]) -> Result<Vec<usize>, StorageError> {
+    if imported.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut records: Vec<_> = existing.iter().collect();
     let mut index = OtpIndex::default();
-    for record in imported {
+    let mut selected = Vec::new();
+    for (i, record) in imported.iter().enumerate() {
         if index.should_append(&records, record)? {
-            records.to_mut().push(record.clone());
+            records.push(record);
+            selected.push(i);
         }
     }
-    Ok(records)
+    Ok(selected)
 }
 
 impl TockPaste {
     pub(super) fn invalidate_record_filters(&mut self) {
+        self.pending_copy = None;
         self.copied = None;
         self.record_filter = RecordFilter::default();
         if let Some(quick) = &mut self.quick {
@@ -110,43 +103,64 @@ impl TockPaste {
         self.selected = selected;
     }
 
-    pub fn save_record(&mut self, draft: &RecordDraft) -> Result<(), Message> {
-        let record = draft.record()?;
+    pub fn save_record(&mut self, draft: &mut RecordDraft) -> Result<(), Message> {
         let vault = self.vault.as_mut().ok_or(Message::new("unlock_first"))?;
-        let mut records = vault.records().to_vec();
         let index = if let Some(index) = draft.edit_index {
-            *records
-                .get_mut(index)
-                .ok_or(Message::new("record_unavailable"))? = record;
+            if index >= vault.records().len() {
+                return Err(Message::new("record_unavailable"));
+            }
+            vault.edit_record(
+                index,
+                &draft.service,
+                &draft.account,
+                &draft.title,
+                draft.parameters,
+            )?;
             index
         } else {
-            records.push(record);
-            records.len() - 1
+            if let Some(record) = &mut draft.preview {
+                record.update(
+                    &draft.service,
+                    &draft.account,
+                    &draft.title,
+                    draft.parameters,
+                )?;
+                vault.add_record(&mut draft.preview)?;
+            } else {
+                let record = Record::from_base32(
+                    &draft.service,
+                    &draft.account,
+                    &draft.title,
+                    &draft.input,
+                    draft.parameters,
+                )?;
+                vault.add_record(&mut Some(record))?;
+            }
+            vault.records().len() - 1
         };
-        vault.replace_records(records)?;
         self.records_changed(index);
         self.query.clear();
         self.flash = Some((Message::new("record_saved"), false));
         Ok(())
     }
 
-    pub fn save_import(&mut self, imported: &[Record]) -> Result<(), Message> {
+    pub fn save_import(&mut self, imported: &mut Vec<Record>) -> Result<(), Message> {
         let vault = self.vault.as_mut().ok_or(Message::new("unlock_first"))?;
         let first = vault.records().len();
-        let records = merge_import(vault.records(), imported)?;
-        let added = records.len() - first;
-        if let Cow::Owned(records) = records {
-            vault.replace_records(records)?;
+        let indices = import_indices(vault.records(), imported)?;
+        let added = indices.len();
+        let duplicates = imported.len() - added;
+        if added > 0 {
+            vault.append_selected(imported, &indices)?;
             self.records_changed(first);
             self.query.clear();
         }
-        let duplicates = imported.len() - added;
         let message = if duplicates > 0 {
             Message::new("import_added_with_duplicates")
-                .with("added", added)
-                .with("duplicates", duplicates)
+                .with("added", added.to_string())
+                .with("duplicates", duplicates.to_string())
         } else {
-            Message::new("import_added").with("added", added)
+            Message::new("import_added").with("added", added.to_string())
         };
         self.flash = Some((message, false));
         Ok(())
@@ -157,9 +171,7 @@ impl TockPaste {
         if index >= vault.records().len() {
             return Err(Message::new("record_unavailable"));
         }
-        let mut records = vault.records().to_vec();
-        records.remove(index);
-        vault.replace_records(records)?;
+        vault.remove_record(index)?;
         self.records_changed(index.saturating_sub(1));
         self.flash = Some((Message::new("record_deleted"), false));
         Ok(())
@@ -174,10 +186,7 @@ impl TockPaste {
             self.selected = to;
             return Ok(());
         }
-        let mut records = vault.records().to_vec();
-        let moved = records.remove(from);
-        records.insert(to, moved);
-        vault.replace_records(records)?;
+        vault.move_record(from, to)?;
         self.records_changed(to);
         self.close_quick();
         self.flash = None;
@@ -201,12 +210,56 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_only_import_borrows_the_original_records() {
+    fn editing_keeps_the_secret_in_the_vault_and_failed_previews_can_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("draft.tockpaste");
+        let mut vault =
+            tockpaste_core::Vault::create(&path, "test", directory.path().join("locks")).unwrap();
+        vault
+            .replace_records(vec![record("alice", "Original")])
+            .unwrap();
+        let mut edit = RecordDraft::edit(0, &vault.records()[0]);
+        assert!(edit.has_secret() && edit.preview.is_none() && edit.input.is_empty());
+        edit.title = "Renamed".into();
+        let ctx = eframe::egui::Context::default();
+        let mut app = TockPaste::new(
+            &ctx,
+            crate::preferences::Preferences {
+                show_tray_icon: false,
+                hotkey: String::new(),
+                ..Default::default()
+            },
+        );
+        app.vault = Some(vault);
+        app.save_record(&mut edit).unwrap();
+        let edited = &app.vault.as_ref().unwrap().records()[0];
+        assert_eq!(edited.title(), "Renamed");
+        assert!(edited.same_otp(&record("alice", "Original")));
+
+        let mut draft = RecordDraft::new();
+        draft.load_record(record("bob", "Imported"));
+        let saved = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"external change").unwrap();
+        assert_eq!(
+            app.save_record(&mut draft),
+            Err(Message::new("storage_changed"))
+        );
+        assert!(draft.preview.as_ref().unwrap().same_otp(&record("bob", "")));
+        std::fs::write(&path, saved).unwrap();
+        app.save_record(&mut draft).unwrap();
+        assert!(draft.preview.is_none());
+        assert_eq!(app.vault.as_ref().unwrap().records().len(), 2);
+    }
+
+    #[test]
+    fn duplicate_only_import_selects_nothing() {
         let existing = [record("alice", "Original")];
-        assert!(matches!(merge_import(&existing, &[]), Ok(Cow::Borrowed(_))));
-        let merged = merge_import(&existing, &[record("alice", "Renamed")]).unwrap();
-        assert!(matches!(merged, Cow::Borrowed(_)));
-        assert_eq!(merged[0].title(), "Original");
+        assert!(import_indices(&existing, &[]).unwrap().is_empty());
+        assert!(
+            import_indices(&existing, &[record("alice", "Renamed")])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -218,9 +271,7 @@ mod tests {
             record("bob", "Second"),
             record("carol", "Last"),
         ];
-        let merged = merge_import(&existing, &imported).unwrap();
-        let titles: Vec<_> = merged.iter().map(Record::title).collect();
-        assert_eq!(titles, ["Original", "First", "Last"]);
+        assert_eq!(import_indices(&existing, &imported).unwrap(), [0, 3]);
     }
 
     #[test]
@@ -235,14 +286,11 @@ mod tests {
         )
         .unwrap();
         let imported = [original.clone(), other.clone(), original.clone()];
-        assert_eq!(merge_import(&[], &imported).unwrap().len(), 2);
+        assert_eq!(import_indices(&[], &imported).unwrap(), [0, 1]);
         let full = vec![original.clone(); tockpaste_core::MAX_RECORDS];
+        assert!(import_indices(&full, &[original]).unwrap().is_empty());
         assert!(matches!(
-            merge_import(&full, &[original]),
-            Ok(Cow::Borrowed(_))
-        ));
-        assert!(matches!(
-            merge_import(&full, &[other]),
+            import_indices(&full, &[other]),
             Err(StorageError::TooLarge)
         ));
     }

@@ -36,6 +36,7 @@ pub(crate) struct Licenses {
     pub(super) open: bool,
     query: String,
     selected: Option<&'static Component>,
+    results: Option<Vec<&'static Component>>,
 }
 
 impl Licenses {
@@ -71,7 +72,10 @@ impl Licenses {
 
         let changed =
             search_field(ui, &mut self.query, locale.text("license_search"), 36.0).changed();
-        let results = matches(&self.query);
+        if changed {
+            self.results = None;
+        }
+        let results = self.results.get_or_insert_with(|| matches(&self.query));
         if results.is_empty() {
             super::caption(ui, locale.text("no_matches"));
             return;
@@ -221,6 +225,7 @@ mod tests {
             open: true,
             query: "lucide".to_owned(),
             selected: Some(matches("lucide")[0]),
+            ..Default::default()
         };
         assert!(state.back());
         assert!(state.open && state.selected.is_none());
@@ -231,23 +236,28 @@ mod tests {
     }
 
     #[test]
-    fn about_window_opens_filtered_notice_and_returns_to_list() {
+    fn about_tab_opens_filtered_notice_and_returns_to_list() {
         let ctx = egui::Context::default();
-        super::super::configure_style(&ctx);
-        let mut state = Licenses::default();
+        let mut app = super::super::TockPaste::new(
+            &ctx,
+            crate::preferences::Preferences {
+                language: "ru".into(),
+                show_tray_icon: false,
+                hotkey: String::new(),
+                ..Default::default()
+            },
+        );
+        app.updates = None;
+        app.settings_section = super::super::SettingsSection::About;
         let mut frame = |events| {
-            let size = egui::vec2(464.0, if state.open { 480.0 } else { 254.0 });
+            let size = egui::vec2(690.0, 420.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             };
             let output = ctx.run_ui(input, |root_ui| {
-                egui::CentralPanel::default()
-                    .frame(super::super::surface_for_about(root_ui.ctx()))
-                    .show_inside(root_ui, |ui| {
-                        super::super::about_content(ui, Locale::from_code("ru"), &mut state);
-                    });
+                egui::CentralPanel::default().show_inside(root_ui, |ui| app.settings(ui));
             });
             output
                 .shapes
@@ -274,6 +284,11 @@ mod tests {
             events
         };
         let about = frame(vec![]);
+        assert!(
+            !about
+                .iter()
+                .any(|(s, _)| s.contains("Проверить обновления"))
+        );
         frame(click(&about, "Лицензии"));
         let list = frame(vec![]);
         frame(click(&list, "Компонент или лицензия"));
@@ -286,5 +301,13 @@ mod tests {
         frame(click(&detail, "Лицензии"));
         let list = frame(vec![]);
         assert!(list.iter().any(|(s, _)| s == "lucide"));
+        let about = frame(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(about.iter().any(|(s, _)| s == "TockPaste"));
     }
 }

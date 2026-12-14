@@ -132,7 +132,7 @@ fn pixmaps(palette: Palette) -> Vec<ksni::Icon> {
                     let mut data =
                         imageops::resize(&source, size, size, imageops::FilterType::Triangle)
                             .into_raw();
-                    for pixel in data.chunks_exact_mut(4) {
+                    for pixel in data.as_chunks_mut::<4>().0 {
                         let alpha = u16::from(pixel[3]);
                         // Tiny residual coverage becomes a bright speck after unpremultiplication.
                         if alpha <= 2 {
@@ -187,7 +187,6 @@ impl ksni::Tray for Tray {
         }
         items.push(MenuItem::Separator);
         items.push(self.item("settings", Command::Settings));
-        items.push(self.item("about", Command::About));
         items.push(self.item("exit", Command::Exit));
         items
     }
@@ -233,11 +232,11 @@ mod tests {
                 locale: Locale::from_code("en"),
             },
         };
-        assert_eq!(tray.menu().len(), 6);
+        assert_eq!(tray.menu().len(), 5);
         tray.state.locale = Locale::from_code("ru");
         tray.state.unlocked = true;
         let menu = tray.menu();
-        assert_eq!(menu.len(), 7);
+        assert_eq!(menu.len(), 6);
         let MenuItem::Standard(settings) = &menu[4] else {
             panic!("missing settings action")
         };
@@ -263,14 +262,11 @@ mod tests {
     fn tray_sizes_have_clean_transparent_corners() {
         for icon in pixmaps(Palette::Sand) {
             assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
-            assert_eq!(&icon.data[..4], &[0; 4]);
-            assert!(icon.data.chunks_exact(4).any(|p| p[0] == 255));
-            assert!(
-                icon.data
-                    .chunks_exact(4)
-                    .filter(|p| p[0] == 0)
-                    .all(|p| p == [0; 4])
-            );
+            let (pixels, remainder) = icon.data.as_chunks::<4>();
+            assert!(remainder.is_empty());
+            assert_eq!(pixels[0], [0; 4]);
+            assert!(pixels.iter().any(|p| p[0] == 255));
+            assert!(pixels.iter().filter(|p| p[0] == 0).all(|p| *p == [0; 4]));
         }
     }
 }

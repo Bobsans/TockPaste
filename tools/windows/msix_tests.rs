@@ -21,6 +21,7 @@ fn require_sandbox() {
 #[ignore = "changes startup and clipboard in a disposable MSIX sandbox"]
 fn desktop_integration() {
     require_sandbox();
+    assert!(crate::updates::Checker::portable().is_none());
     let initial = autostart::enabled().unwrap();
     autostart::set(!initial).unwrap();
     assert_eq!(autostart::enabled().unwrap(), !initial);

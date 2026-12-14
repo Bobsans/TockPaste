@@ -10,8 +10,30 @@ mod preferences;
 mod qr_import;
 #[cfg(windows)]
 mod system_unlock;
+mod updates;
 mod views;
 mod window;
+
+#[cfg(windows)]
+fn windows_graphics() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    let instance = &mut setup.instance_descriptor;
+    instance.backends = wgpu::Backends::DX12;
+    // Give each viewport its own DirectComposition surface. A plain HWND
+    // swap chain is opaque and would hide the system acrylic backdrop.
+    instance.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    // Keep allocations small for a tray app with a few UI textures.
+    setup.power_preference = wgpu::PowerPreference::LowPower;
+    let descriptor = setup.device_descriptor;
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor {
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..descriptor(adapter)
+    });
+    eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: setup.into(),
+        ..Default::default()
+    }
+}
 
 fn main() -> eframe::Result {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -50,6 +72,11 @@ fn main() -> eframe::Result {
                 platform::WindowBackend::Wayland => builder.with_wayland(),
             };
         })),
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(windows)]
+        wgpu_options: windows_graphics(),
+        #[cfg(not(windows))]
         renderer: eframe::Renderer::Glow,
         viewport: window::viewport("TockPaste", preferences.palette)
             .with_inner_size(window::outer_size([920.0, 604.0]))
