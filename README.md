@@ -37,6 +37,8 @@ The default shortcut for new profiles is <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd
 
 On any platform, click the magnifying glass in the title bar to open the quick panel. You can also select a record in the main window and click **Copy code**.
 
+To read a code without copying it, open **Settings → Security → [Code visibility](docs/product.md#code-visibility)**. Codes are hidden by default. Choose **Show on click** for an eye button or **Always show** for a live code. If you require a password for every code, each reveal needs a separate unlock and lasts only until that code expires.
+
 - **Personal or work account?** Search by service, record title, or account. The account under each title helps you tell multiple logins for the same site apart.
 - **Code about to expire?** The ring next to each record shows the time left. With less than three seconds remaining, TockPaste waits for the next code and copies it.
 - **Offline?** TockPaste generates codes, searches records, and reads QR codes locally.
@@ -65,7 +67,7 @@ If you turn the icon off, TockPaste can still run in the background. Closing the
 ## Getting started
 
 1. Click **Create vault**, choose where to save the `.tockpaste` file, and set a master password. If you already have a vault, click **Open vault**.
-2. Click **+ Add**. Scan a setup QR code with your camera, open a PNG or JPEG image, paste an `otpauth://totp/…` link, or enter the secret manually.
+2. Click **+ Add**. On the **QR code** tab, drop PNG or JPEG images, click to browse, or turn on the camera. You can also paste an `otpauth://totp/…` link or enter the secret manually.
 3. Check the service and account, save the record, and copy a code. If you’re setting up two-factor authentication, paste the code into the site to confirm setup.
 
 ### Import from Google Authenticator
@@ -78,7 +80,7 @@ Check that you can sign in before deleting any records from your phone. **Keep e
 
 TockPaste stores your records in an encrypted file on your computer. It derives the key from your master password using Argon2id and encrypts the vault with AES-256-GCM. [Learn how TockPaste protects your vault and clipboard](docs/security.md)
 
-- **Back up your vault.** Click the vault name and choose **Save backup…**. Store the backup separately from the original file.
+- **Back up your vault.** Click the vault name and choose **Save backup**. Store the backup separately from the original file.
 - **Open a backup on another computer.** Transfer the backup and open it with the master password you used when you saved it. Windows Hello stays on the original device. The file you open becomes your active vault, so work from a duplicate when restoring a backup.
 
 ## Appearance

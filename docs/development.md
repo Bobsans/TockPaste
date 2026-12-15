@@ -78,9 +78,9 @@ The application and vault live in `crates/`. The release builder lives in `tools
 
 - [tockpaste-core](../crates/tockpaste-core/src) contains the platform-independent logic. Start in `record.rs` for record validation, search, TOTP, and URI import, `migration.rs` for Google Authenticator exports, or `storage.rs` for encryption, file locking, backups, and password changes.
 - [tockpaste-app](../crates/tockpaste-app/src) owns the desktop interface. `main.rs` configures eframe, `app.rs` coordinates application state and window events, and `views.rs` and `views/` render the UI. Window behavior lives in `window.rs` and `window/`.
-- [Application logic](../crates/tockpaste-app/src/app) groups background vault operations and Windows Hello in `jobs.rs`, record editing and import merging in `records.rs`, and quick panel sessions, copying, and toast notifications in `quick.rs`.
+- [Application logic](../crates/tockpaste-app/src/app) groups background vault operations and Windows Hello in `jobs.rs`, record editing and import merging in `records.rs`, and quick panel sessions, code reveals, copying, and toast notifications in `quick.rs`.
 - [Platform integration](../crates/tockpaste-app/src/platform) connects desktop events to the app. Windows has separate event loop, shortcut, and tray modules. On Linux, `x11.rs` handles keyboard grabs, `portal.rs` handles Wayland shortcuts, `tray.rs` serves the menu, and `quick.rs` handles `--quick` over D-Bus.
-- [Camera capture](../crates/tockpaste-app/src/camera.rs) and [QR import](../crates/tockpaste-app/src/qr_import.rs) feed decoded records into the core. [Windows Hello](../crates/tockpaste-app/src/system_unlock.rs) handles device-specific unlock.
+- The [QR tab](../crates/tockpaste-app/src/views/qr.rs) handles file drops, browsing, camera controls and import review. [Camera capture](../crates/tockpaste-app/src/camera.rs) and [QR import](../crates/tockpaste-app/src/qr_import.rs) feed decoded records into the core. [Windows Hello](../crates/tockpaste-app/src/system_unlock.rs) handles device-specific unlock.
 - [Preferences](../crates/tockpaste-app/src/preferences.rs), [localization](../crates/tockpaste-app/src/locale.rs), and [palettes](../crates/tockpaste-app/src/palette.rs) control app settings and appearance.
 
 Read the [architecture](architecture.md) for platform boundaries, the [user guide](product.md) for expected behavior, [vault and security](security.md) for the file format and threat model, and the [roadmap](roadmap.md) for planned work and acceptance criteria.
@@ -123,7 +123,7 @@ Local Cargo builds and Rust tests do not require Python. CI uses Python for depe
 
 - **Text.** Use the [English catalog](../crates/tockpaste-app/locales/en.json) as the reference. Keep keys and named placeholders consistent across [built-in locales](../crates/tockpaste-app/locales). Check long labels, language switching, and fallback to English. See [custom translations](../README.md#languages) for external catalogs.
 - **Fonts.** When the Chinese, Japanese, or Korean text needs new glyphs, follow the source font instructions in [subset-fonts.py](../tools/subset-fonts.py). Place the three Noto Sans source fonts under `target/`, install Python’s `fonttools` package, and run `python tools/subset-fonts.py`. Check font coverage with `cargo test --locked -p tockpaste-app bundled_fonts_cover_every_builtin_translation`.
-- **Icons.** Edit the [source SVG](../crates/tockpaste-app/assets/tockpaste.svg) or the palette definitions in [render-icons.ps1](../tools/render-icons.ps1). With Inkscape installed, run `pwsh -File ./tools/render-icons.ps1`. Use `-Inkscape` for a custom executable path or `-Scheme tockpaste-orbit` to rebuild one variant. Review the PNG and multi-size ICO files in the window and tray.
+- **Icons.** Edit the [source SVG](../crates/tockpaste-app/assets/tockpaste.svg) or the palette definitions in [render-icons.ps1](../tools/render-icons.ps1). With Inkscape installed, run `pwsh -File ./tools/render-icons.ps1`. Use `-Inkscape` for a custom executable path or `-Scheme tockpaste-orbit` to rebuild one variant. The executable embeds the ICO files. The app and its Windows taskbar and tray icons use scaled PNGs. If the corner radius or rim changes, update the thumbnail geometry in [palette.rs](../crates/tockpaste-app/src/palette.rs). Check all palettes against light and dark backgrounds at multiple display scales.
 - **Screenshots.** Capture [light](screenshots/light.png) and [dark](screenshots/dark.png) views of the same sample vault in English. Keep account data fictional and codes masked. Check both images in the [README](../README.md).
 
 ## Testing
@@ -134,6 +134,7 @@ Local Cargo builds and Rust tests do not require Python. CI uses Python for depe
 cargo fmt --all -- --check
 cargo check --locked --workspace
 cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
 git diff --check
 ```
 
@@ -148,10 +149,11 @@ XDG_DATA_HOME="$(mktemp -d)" cargo run --locked -p tockpaste-app
 ```
 
 - **Vault.** Create, lock, reopen, change the master password, and restore a backup from a duplicate. Check wrong passwords, cancellation, external file changes, and both unlock modes. Verify that a vault saved on one platform opens on the others.
-- **Codes and import.** Exercise manual entry, setup links, QR images, camera input, and multipart Google Authenticator exports. Check invalid parameters, duplicates, leading zeros, and copying near a rollover. The user pastes the code manually.
-- **Interface.** Check both themes, palette updates, the minimum window size, and keyboard navigation. Test search, selection, reordering, and the quick panel while another app has focus.
+- **Codes.** Check six and eight digits, leading zeros and copying near a rollover. Test all three visibility modes. Enable per-code unlocking with **Always show** selected. Verify that the setting changes to **Show on click**, a canceled unlock leaves the digits hidden and a successful reveal expires at rollover without changing the clipboard.
+- **Import.** Try manual entry, setup links and multipart Google Authenticator exports. Browse for images and drop multiple PNG or JPEG files onto the QR tab. Check that dropping files onto live video stops the camera and processes images in order. Test invalid parameters and duplicates.
+- **Interface.** Check both themes, palette updates, the minimum window size and keyboard navigation. Check the right edge of drop-downs with short and long labels. Hold the mouse button on a record, then release it and try reordering with the handle. Confirm that countdown rings stay in place at 10 → 9 and 100 → 99 seconds.
 - **Windows Sandbox.** Check that the first visible frame contains the UI. Open the quick panel with Ctrl+Alt+Y and place the two windows side by side. Move the pointer back and forth over controls in each window, then stop for several seconds. Both windows should retain their content throughout. Repeat after hiding and restoring the main window from the tray.
-- **Windows.** Test shortcut capture, conflicts, tray visibility, second launch, Windows Hello with master password fallback, and session locking. Copy different text before the cleanup timer fires and verify that it survives. Run the interactive tray test from a desktop session with `cargo test --locked -p tockpaste-app native_tray_visibility_roundtrip -- --ignored`.
+- **Windows.** Test shortcut capture, conflicts, tray visibility, second launch, Windows Hello with master password fallback, and session locking. Right-click the tray icon after hiding the main window and after a background launch. The menu should take focus while the main window stays hidden. Copy different text before the cleanup timer fires and verify that it survives. Run the interactive tray test from a desktop session with `cargo test --locked -p tockpaste-app native_tray_visibility_roundtrip -- --ignored`.
 - **macOS.** Open the packaged app on Apple Silicon. Check Control + Option + Y, shortcut reassignment, menu bar actions, Dock visibility, file dialogs, clipboard behavior, the camera permission prompt, and cancellation.
 
 Opt-in tests use real devices or an interactive desktop. Run each separately in an appropriate test session:

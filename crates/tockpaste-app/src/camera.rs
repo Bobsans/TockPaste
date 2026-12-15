@@ -29,6 +29,19 @@ pub struct CameraScan {
 }
 
 impl CameraScan {
+    #[cfg(test)]
+    pub(crate) fn simulated() -> Self {
+        Self {
+            select: mpsc::channel().0,
+            events: mpsc::channel().1,
+            frames: mpsc::channel().1,
+            devices: Vec::new(),
+            selected: 0,
+            preview: None,
+            error: None,
+        }
+    }
+
     pub fn start(ctx: &egui::Context) -> Result<Self, Message> {
         let (select, selections) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
@@ -101,15 +114,7 @@ fn import_is_frozen_until_the_final_camera_result_has_been_shown() {
     };
     import.add_codes(&[code("first")]).unwrap();
     assert!(import.can_submit(1));
-    import.camera = Some(CameraScan {
-        select: mpsc::channel().0,
-        events: mpsc::channel().1,
-        frames: mpsc::channel().1,
-        devices: Vec::new(),
-        selected: 0,
-        preview: None,
-        error: None,
-    });
+    import.camera = Some(CameraScan::simulated());
     assert!(!import.can_submit(2));
     assert!(import.take_single_standard_record().is_none());
     assert!(import.add_camera_codes(&[code("second")]));

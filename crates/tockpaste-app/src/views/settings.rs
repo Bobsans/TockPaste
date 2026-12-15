@@ -4,7 +4,7 @@ use super::{
 };
 use crate::locale::AUTO_LANGUAGE;
 use crate::palette::Palette;
-use crate::preferences::Appearance;
+use crate::preferences::{Appearance, CodeDisplay};
 #[cfg(windows)]
 use crate::system_unlock;
 use eframe::egui::{self, Align, Button, Color32, Layout, Margin, RichText, ScrollArea, Ui};
@@ -167,14 +167,17 @@ fn transparency_control(ui: &mut Ui, value: &mut u8) -> egui::Response {
     slider.union(percent)
 }
 
+const PALETTE_PREVIEW_SIZE: f32 = 26.0;
+
 fn palette_picker(ui: &mut Ui, locale: Locale, selected: &mut Palette) {
     ui.spacing_mut().item_spacing.x = 6.0;
     ui.spacing_mut().button_padding = egui::Vec2::splat(5.0);
     for palette in Palette::ALL.into_iter().rev() {
         let label = palette.label(locale);
         let active = palette == *selected;
-        let texture = window::icon_texture(ui.ctx(), palette);
-        let image = egui::Image::new((texture.id(), egui::Vec2::splat(26.0))).alt_text(label);
+        let texture = window::icon_texture(ui.ctx(), palette, PALETTE_PREVIEW_SIZE);
+        let image = egui::Image::new((texture.id(), egui::Vec2::splat(PALETTE_PREVIEW_SIZE)))
+            .alt_text(label);
         let mut button = Button::new(image)
             .min_size(egui::Vec2::splat(36.0))
             .corner_radius(10)
@@ -298,6 +301,7 @@ fn setting_row(ui: &mut Ui, icon: ActionIcon, label: &str, action: impl FnOnce(&
         ui.spacing_mut().item_spacing.x = 11.0;
         ui.label(icon.text().color(ui.visuals().weak_text_color()));
         let reserve = match icon {
+            ActionIcon::Eye => 242.0,
             ActionIcon::Keyboard | ActionIcon::Shield => 190.0,
             _ => 54.0,
         };
@@ -316,6 +320,7 @@ fn setting_row(ui: &mut Ui, icon: ActionIcon, label: &str, action: impl FnOnce(&
 
 impl TockPaste {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
+        self.revealed_code = None;
         let locale = self.locale();
         surface(ui).inner_margin(Margin::ZERO).show(ui, |ui| {
             let (bounds, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
@@ -565,6 +570,7 @@ impl TockPaste {
         let palette = self.preferences.palette;
         if old_palette != palette {
             super::apply_palette(ui.ctx(), palette);
+            #[cfg(not(windows))]
             ui.ctx().send_viewport_cmd_to(
                 egui::ViewportId::ROOT,
                 egui::ViewportCommand::Icon(Some(palette.icon())),
@@ -597,6 +603,27 @@ impl TockPaste {
             if every != (old == AccessMode::EveryRequest) {
                 self.toggle_per_code();
             }
+            let Some(access) = self.vault.as_ref().map(|vault| vault.access_mode()) else {
+                return;
+            };
+            let current = self.preferences.code_display.for_access(access);
+            setting_row(ui, ActionIcon::Eye, locale.text("code_display"), |ui| {
+                let items = [
+                    CodeDisplay::Hidden,
+                    CodeDisplay::OnDemand,
+                    CodeDisplay::Always,
+                ]
+                .into_iter()
+                .filter(|mode| mode.for_access(access) == *mode)
+                .map(|mode| Item::option(mode, mode.label(locale), mode == current))
+                .collect::<Vec<_>>();
+                if let Some(mode) = menu::dropdown(ui, current.label(locale), &items, 228.0)
+                    && mode != current
+                {
+                    self.preferences.code_display = mode;
+                    self.save_preferences();
+                }
+            });
             setting_row(
                 ui,
                 ActionIcon::Shield,
@@ -871,7 +898,6 @@ mod tests {
             }
             assert!(app.page == Page::Settings);
             if locale.code() == "ru" {
-                // Both sections have three rows on Windows with an open vault.
                 let dir = tempfile::tempdir().unwrap();
                 app.vault = Some(
                     tockpaste_core::Vault::create(
@@ -884,6 +910,31 @@ mod tests {
                 app.settings_section = SettingsSection::Security;
                 let unlocked = render(&mut app, vec![]);
                 find(&unlocked, "master_password");
+                find(&unlocked, "password_per_code");
+                find(&unlocked, "code_display");
+                let click_at = |app: &mut TockPaste, pos| {
+                    let click = |pressed| egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    render(app, vec![egui::Event::PointerMoved(pos), click(true)]);
+                    render(app, vec![click(false)]);
+                    render(app, vec![])
+                };
+                app.preferences.profile = crate::preferences::Profile::Unreadable;
+                let modes = click_at(&mut app, find(&unlocked, "code_hidden"));
+                find(&modes, "code_on_demand");
+                click_at(&mut app, find(&modes, "code_always"));
+                assert!(app.preferences.code_display == CodeDisplay::Always);
+                app.toggle_per_code();
+                let protected = render(&mut app, vec![]);
+                let modes = click_at(&mut app, find(&protected, "code_on_demand"));
+                find(&modes, "code_hidden");
+                assert!(!modes.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Text(t) if t.galley.text() == locale.text("code_always")
+                )));
                 drop(app.vault.take());
             }
         }
@@ -949,7 +1000,7 @@ mod tests {
         let (shapes, _) = render(vec![]);
         let mut previous = 0.0;
         for palette in Palette::ALL {
-            let id = window::icon_texture(&ctx, palette).id();
+            let id = window::icon_texture(&ctx, palette, PALETTE_PREVIEW_SIZE).id();
             let bounds = shapes
                 .iter()
                 .find_map(|s| match &s.primitive {

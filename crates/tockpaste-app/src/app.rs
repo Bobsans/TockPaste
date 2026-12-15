@@ -74,6 +74,7 @@ pub struct TockPaste {
     pub vault: Option<Vault>,
     pub query: String,
     pub selected: usize,
+    pub revealed_code: Option<quick::CodeReveal>,
     pub record_filter: RecordFilter,
     pub dialog: Option<Dialog>,
     pub dialog_error: Option<Message>,
@@ -150,6 +151,7 @@ impl TockPaste {
             vault: None,
             query: String::new(),
             selected: 0,
+            revealed_code: None,
             record_filter: RecordFilter::default(),
             dialog,
             dialog_error: None,
@@ -202,6 +204,7 @@ impl TockPaste {
     }
 
     pub fn set_dialog(&mut self, dialog: Dialog) {
+        self.revealed_code = None;
         self.platform.cancel_hotkey_capture();
         self.close_quick();
         #[cfg(windows)]
@@ -352,6 +355,7 @@ impl TockPaste {
     }
 
     fn hide_main(&mut self, ctx: &egui::Context) {
+        self.revealed_code = None;
         if self.quick.is_none() {
             self.pending_copy = None;
         }
@@ -467,6 +471,10 @@ impl TockPaste {
                 #[cfg(windows)]
                 Command::TrayMenu(point) => {
                     self.tray_menu = Some(crate::views::tray::TrayMenu::new(point));
+                    if crate::platform::direct_repaint() {
+                        // Request a native redraw where eframe can create the menu.
+                        self.platform.repaint_main(ctx);
+                    }
                 }
                 Command::Open => self.open_main(ctx),
                 Command::Settings => self.open_settings(ctx),
@@ -585,13 +593,17 @@ impl Desktop {
             );
             return;
         }
-        // A minimized or hidden root may be repainted from winit's new_events,
-        // outside the scope in which eframe can create an immediate viewport.
-        // In that case let the child's own first redraw show it.
-        let visible_root =
-            root_ui.is_some() && self.0.borrow().root_visible && !crate::platform::direct_repaint();
+        // A hidden Windows root can still receive a native redraw from the tray.
+        // Paint the menu there, since a deferred window may get no first redraw.
+        // During new_events eframe has no window-creation context.
+        let visible_root = root_ui.is_some() && self.0.borrow().root_visible;
+        #[cfg(windows)]
+        let immediate = visible_root || id == crate::views::tray::id();
+        #[cfg(not(windows))]
+        let immediate = visible_root;
         if !shown
-            && visible_root
+            && immediate
+            && !crate::platform::direct_repaint()
             && !ctx.show_viewport_immediate(id, builder.clone(), |ui, class| {
                 paint(&mut self.0.borrow_mut(), ui, class)
             })
@@ -731,6 +743,41 @@ fn login_waits_for_explicit_vault_access() {
     assert!(app.root_visible && matches!(app.dialog, Some(Dialog::Unlock(_))));
     #[cfg(windows)]
     assert!(app.try_dialog_hello);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn hidden_root_paints_the_tray_menu_on_its_first_native_redraw() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    let prefs = Preferences {
+        last_file: Some("example.tockpaste".into()),
+        ..Default::default()
+    };
+    let platform = Platform::detached(&crate::platform::UiContext::from(&ctx));
+    let desktop = Desktop::new(&ctx, prefs, Some((platform, Vec::new())));
+    desktop.0.borrow_mut().tray_menu = Some(crate::views::tray::TrayMenu::new([400, 400]));
+
+    let painted = Rc::new(std::cell::Cell::new(false));
+    let observed = painted.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        assert_eq!(viewport.ids.this, crate::views::tray::id());
+        let mut input = egui::RawInput {
+            viewport_id: viewport.ids.this,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .insert(viewport.ids.this, Default::default());
+        let _ = ctx.run_ui(input, |ui| {
+            (viewport.viewport_ui_cb)(ui);
+            observed.set(true);
+        });
+    });
+    let _ = ctx.run_ui(Default::default(), |_| desktop.show_children(&ctx, None));
+    assert!(painted.get());
+    let app = desktop.0.borrow();
+    assert!(!app.root_visible && app.dialog.is_none());
 }
 
 #[cfg(all(test, windows))]

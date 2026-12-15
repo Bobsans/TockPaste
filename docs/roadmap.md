@@ -33,7 +33,7 @@ On macOS, verify shortcut registration and menu bar behavior on Apple Silicon. O
 - If autostart is enabled, TockPaste starts in the tray after Windows restarts. The shortcut survives restarts and Settings reports conflicts.
 - Confirming a selection copies a fresh code for the correct account. Test manual pasting in Notepad, Edge or Chrome, and a standard desktop form.
 - Compare generated codes with RFC 6238 test vectors, including SHA-256, SHA-512, and leading zeros. Cover period boundaries, invalid imports, and clock drift. Compare a test account’s codes with an independent authenticator.
-- Test startup, unlock, cancellation, and a second request in both modes. In per-request mode, every new code requires an unlock, including requests from the main window and tray.
+- Test startup, unlock, cancellation and a second request in both modes. With per-request access, each reveal and each copy requires a separate unlock. Verify that the code disappears at rollover and that switching back to session access leaves continuous display off.
 - Test a damaged vault, a wrong password, an interrupted save, a password change, and opening a backup under another Windows account. The clipboard timer must preserve anything copied after the code.
 - Run core tests on Windows, macOS, and Linux against the same encrypted reference file with synthetic secrets and a password containing Cyrillic characters. Save a working vault on each OS and verify that the other platforms can open it.
 

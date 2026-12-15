@@ -90,6 +90,54 @@ impl Palette {
         }
     }
 
+    // At thumbnail sizes the translucent rim becomes isolated highlights.
+    // Keep its coverage, sampling the background just inside the rounded square.
+    fn thumbnail_source(self) -> image::RgbaImage {
+        let icon = self.icon();
+        let source = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+            icon.width,
+            icon.height,
+            icon.rgba.as_slice(),
+        )
+        .expect("valid RGBA palette icon");
+        let side = icon.width;
+        // The outer radius in tockpaste.svg is 26% and the stroke is 1.2%.
+        let radius = side * 26 / 100;
+        let rim = (side * 12).div_ceil(1000);
+        let inset = rim + 1;
+        let distance = |v: u32| v.abs_diff(v.clamp(radius, side - 1 - radius));
+        let inside = |v: u32| inset + v * (side - 1 - 2 * inset) / (side - 1);
+        image::RgbaImage::from_fn(side, side, |x, y| {
+            let a = source[(x, y)][3];
+            let color = if distance(x).pow(2) + distance(y).pow(2) >= (radius - rim).pow(2) {
+                source[(inside(x), inside(y))]
+            } else {
+                source[(x, y)]
+            };
+            let [r, g, b, _] = color.0;
+            image::Rgba(Color32::from_rgba_unmultiplied(r, g, b, a).to_array())
+        })
+    }
+
+    pub fn icon_image(self, pixels: u32) -> egui::ColorImage {
+        // Filter premultiplied RGBA so transparent pixels contribute no color.
+        static SOURCES: [OnceLock<image::RgbaImage>; Palette::ALL.len()] =
+            [const { OnceLock::new() }; Palette::ALL.len()];
+        let source = SOURCES[self as usize].get_or_init(|| self.thumbnail_source());
+        let mut scaled = image::imageops::resize(
+            source,
+            pixels,
+            pixels,
+            image::imageops::FilterType::CatmullRom,
+        );
+        // Cubic filtering can overshoot alpha and leave a bright fringe.
+        for pixel in scaled.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            pixel.0 = [r.min(a), g.min(a), b.min(a), a];
+        }
+        egui::ColorImage::from_rgba_premultiplied([pixels as usize; 2], &scaled)
+    }
+
     pub fn icon(self) -> Arc<egui::IconData> {
         static ICONS: [OnceLock<Arc<egui::IconData>>; Palette::ALL.len()] =
             [const { OnceLock::new() }; Palette::ALL.len()];

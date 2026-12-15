@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 use crate::locale::Message;
 #[cfg(target_os = "linux")]
 use crate::platform::Platform;
+use crate::preferences::CodeDisplay;
 use crate::views::RecordFilter;
 #[cfg(windows)]
 pub(super) use crate::window::DesktopCopyToast as CopyToast;
@@ -15,6 +16,37 @@ use crate::window::{self, NativeFrame};
 use super::{PasswordEntry, TockPaste};
 
 const COPY_TOAST_DURATION: Duration = Duration::from_millis(1800);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeAction {
+    Copy,
+    Reveal,
+}
+
+pub struct CodeReveal {
+    index: usize,
+    // Per-request authorization covers a single TOTP time step.
+    step: Option<u64>,
+}
+
+impl CodeReveal {
+    pub fn valid_for(
+        &self,
+        index: usize,
+        record: &Record,
+        access: AccessMode,
+        now: Option<u64>,
+    ) -> bool {
+        self.index == index
+            && match (access, self.step, now) {
+                (AccessMode::Session, None, Some(_)) => true,
+                (AccessMode::EveryRequest, Some(step), Some(now)) => {
+                    step == now / record.parameters().period
+                }
+                _ => false,
+            }
+    }
+}
 
 pub struct Quick {
     pub query: String,
@@ -26,7 +58,7 @@ pub struct Quick {
     pub focus_field: bool,
     #[cfg(windows)]
     pub try_hello: bool,
-    copy_target: Option<Zeroizing<[u8; 32]>>,
+    request: Option<(CodeAction, Zeroizing<[u8; 32]>)>,
     focused_once: bool,
     focus_lost_at: Option<Instant>,
 }
@@ -74,7 +106,7 @@ impl Default for Quick {
             focus_field: true,
             #[cfg(windows)]
             try_hello: true,
-            copy_target: None,
+            request: None,
             focused_once: false,
             focus_lost_at: None,
         }
@@ -110,20 +142,20 @@ impl QuickSession {
 }
 
 impl Quick {
-    fn take_copy_request(
+    fn take_code_request(
         &mut self,
         main: Option<&Vault>,
         selected: Option<&Record>,
-    ) -> Option<Result<(), Message>> {
+    ) -> Option<Result<CodeAction, Message>> {
         let unlocked = self.session.vault(main)?;
-        let target = self.copy_target.take()?;
+        let (action, target) = self.request.take()?;
         // Hash just the current selection. The freshly opened file may have a different order.
         let matches = selected.is_some_and(|record| {
             record.otp_fingerprint() == target
                 && unlocked.records().iter().any(|row| row.same_otp(record))
         });
         Some(if matches {
-            Ok(())
+            Ok(action)
         } else {
             Err(Message::new("selected_record_changed"))
         })
@@ -185,8 +217,13 @@ impl TockPaste {
         let Some(quick) = &mut self.quick else { return };
         quick.record_filter = RecordFilter::default();
         quick.focus_field = true;
+        if quick.request.is_some() {
+            quick.session.temporary = Some(vault);
+            return;
+        }
         match vault.access_mode() {
             AccessMode::Session => {
+                self.revealed_code = None;
                 self.vault = Some(vault);
                 self.record_filter = RecordFilter::default();
             }
@@ -235,17 +272,46 @@ impl TockPaste {
             self.copy_authorized(ctx, index);
             return;
         }
+        self.request_code(ctx, index, CodeAction::Copy);
+    }
+
+    pub fn toggle_code(&mut self, ctx: &egui::Context) {
+        if self.revealed_code.take().is_none()
+            && let Some(vault) = self.vault.as_ref()
+            && self
+                .preferences
+                .code_display
+                .for_access(vault.access_mode())
+                == CodeDisplay::OnDemand
+        {
+            match vault.access_mode() {
+                AccessMode::Session => {
+                    self.revealed_code = Some(CodeReveal {
+                        index: self.selected,
+                        step: None,
+                    })
+                }
+                AccessMode::EveryRequest => {
+                    self.close_quick();
+                    self.request_code(ctx, self.selected, CodeAction::Reveal);
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn request_code(&mut self, ctx: &egui::Context, index: usize, action: CodeAction) {
+        let Some(record) = self.vault.as_ref().and_then(|v| v.records().get(index)) else {
+            return;
+        };
+        let target = record.otp_fingerprint();
         self.open_quick(ctx);
         if let Some(quick) = &mut self.quick {
-            quick.copy_target = self
-                .vault
-                .as_ref()
-                .and_then(|vault| vault.records().get(index))
-                .map(Record::otp_fingerprint);
+            quick.request = Some((action, target));
         }
     }
 
-    pub fn copy_requested_record(&mut self, ctx: &egui::Context) -> bool {
+    pub fn finish_code_request(&mut self, ctx: &egui::Context) -> bool {
         let Some(quick) = &mut self.quick else {
             return false;
         };
@@ -253,10 +319,24 @@ impl TockPaste {
             .vault
             .as_ref()
             .and_then(|vault| vault.records().get(self.selected));
-        match quick.take_copy_request(self.vault.as_ref(), selected) {
-            Some(Ok(())) => {
+        match quick.take_code_request(self.vault.as_ref(), selected) {
+            Some(Ok(CodeAction::Copy)) => {
                 self.close_quick();
                 self.copy_authorized(ctx, self.selected);
+                true
+            }
+            Some(Ok(CodeAction::Reveal)) => {
+                if self.root_visible
+                    && self.page == super::Page::Entries
+                    && let (Some(record), Ok(now)) = (selected, unix_time())
+                {
+                    self.revealed_code = Some(CodeReveal {
+                        index: self.selected,
+                        step: Some(now / record.parameters().period),
+                    });
+                }
+                self.close_quick();
+                self.platform.repaint_main(ctx);
                 true
             }
             Some(Err(message)) => {
@@ -611,20 +691,23 @@ mod tests {
             .replace_records(vec![first.clone(), selected.clone()])
             .unwrap();
         let mut quick = Quick {
-            copy_target: Some(selected.otp_fingerprint()),
+            request: Some((CodeAction::Copy, selected.otp_fingerprint())),
             ..Quick::default()
         };
-        assert_eq!(quick.take_copy_request(Some(&vault), Some(&selected)), None);
+        assert_eq!(quick.take_code_request(Some(&vault), Some(&selected)), None);
 
         vault
             .replace_records(vec![selected.clone(), first.clone()])
             .unwrap();
         quick.session.temporary = Some(vault);
-        assert_eq!(quick.take_copy_request(None, Some(&selected)), Some(Ok(())));
-        assert_eq!(quick.take_copy_request(None, Some(&selected)), None);
-        quick.copy_target = Some(selected.otp_fingerprint());
+        assert_eq!(
+            quick.take_code_request(None, Some(&selected)),
+            Some(Ok(CodeAction::Copy))
+        );
+        assert_eq!(quick.take_code_request(None, Some(&selected)), None);
+        quick.request = Some((CodeAction::Reveal, selected.otp_fingerprint()));
         assert!(matches!(
-            quick.take_copy_request(None, Some(&first)),
+            quick.take_code_request(None, Some(&first)),
             Some(Err(_))
         ));
 
@@ -635,9 +718,9 @@ mod tests {
             .unwrap()
             .replace_records(vec![first])
             .unwrap();
-        quick.copy_target = Some(selected.otp_fingerprint());
+        quick.request = Some((CodeAction::Copy, selected.otp_fingerprint()));
         assert!(matches!(
-            quick.take_copy_request(None, Some(&selected)),
+            quick.take_code_request(None, Some(&selected)),
             Some(Err(_))
         ));
     }

@@ -14,18 +14,18 @@ use windows_sys::{
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi},
+            HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi},
             Shell::{
                 NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
                 NIM_SETFOCUS, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
                 Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-                DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, HICON,
-                HMENU, ICON_BIG, IMAGE_ICON, LR_SHARED, LoadImageW, MENUITEMINFOW, MF_SEPARATOR,
+                AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+                DestroyIcon, DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos,
+                GetWindowLongPtrW, HICON, HMENU, ICON_BIG, ICON_SMALL, MENUITEMINFOW, MF_SEPARATOR,
                 MF_STRING, MIIM_BITMAP, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-                SM_CXSMICON, SM_CYSMICON, SendMessageW, SetForegroundWindow, SetMenuDefaultItem,
+                SM_CXSMICON, SendMessageW, SetForegroundWindow, SetMenuDefaultItem,
                 SetMenuItemInfoW, SetWindowLongPtrW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
                 TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
                 WM_NULL, WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_EX_TOOLWINDOW,
@@ -441,32 +441,33 @@ fn show_menu(window: HWND, position: POINT, unlocked: bool, locale: Locale) -> O
         .and_then(|(_, _, command)| command)
 }
 
-fn icon_resource(palette: Palette) -> *const u16 {
-    // MAKEINTRESOURCE encodes the numeric ID from tockpaste.rc as a pointer.
-    let id: usize = match palette {
-        Palette::Sand => 1,
-        Palette::Orbit => 2,
-        Palette::Layers => 3,
-        Palette::Spark => 4,
-        Palette::Graphite => 5,
-    };
-    id as *const u16
+#[derive(Default)]
+pub(super) struct WindowIcons {
+    key: Option<(HWND, Palette, u32)>,
+    icons: Option<[Icon; 2]>,
 }
 
-pub(super) fn set_taskbar_icon(window: HWND, palette: Palette) {
-    // Winit updates ICON_SMALL. Windows owns the shared large icon for the window lifetime.
-    unsafe {
-        let icon = LoadImageW(
-            GetModuleHandleW(null()),
-            icon_resource(palette),
-            IMAGE_ICON,
-            256,
-            256,
-            LR_SHARED,
-        );
-        if !icon.is_null() {
-            SendMessageW(window, WM_SETICON, ICON_BIG as usize, icon as LPARAM);
+impl WindowIcons {
+    pub fn update(&mut self, window: HWND, palette: Palette) {
+        let dpi = unsafe { GetDpiForWindow(window) };
+        let key = (window, palette, dpi);
+        if dpi == 0 || self.key == Some(key) {
+            return;
         }
+        let Some(small) = Icon::small(palette, dpi) else {
+            return;
+        };
+        // The standard Windows taskbar draws a 24 DIP icon.
+        let Some(large) = Icon::scaled(palette, (24 * dpi + 48) / 96) else {
+            return;
+        };
+        unsafe {
+            SendMessageW(window, WM_SETICON, ICON_SMALL as usize, small.0 as LPARAM);
+            SendMessageW(window, WM_SETICON, ICON_BIG as usize, large.0 as LPARAM);
+        }
+        // WM_SETICON borrows both handles. Release the old pair only after replacement.
+        self.icons = Some([small, large]);
+        self.key = Some(key);
     }
 }
 
@@ -474,15 +475,40 @@ struct Icon(HICON);
 
 impl Icon {
     fn new(palette: Palette) -> Option<Self> {
+        Self::small(palette, unsafe { GetDpiForSystem() })
+    }
+
+    fn small(palette: Palette, dpi: u32) -> Option<Self> {
+        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
+        Self::scaled(palette, size.try_into().ok()?)
+    }
+
+    fn scaled(palette: Palette, size: u32) -> Option<Self> {
+        if !(1..=256).contains(&size) {
+            return None;
+        }
+        let image = palette.icon_image(size);
+        // CreateIcon takes straight BGRA. Passing premultiplied components here
+        // would apply alpha twice and darken the rounded corners.
+        let bgra: Vec<u8> = image
+            .pixels
+            .iter()
+            .flat_map(|pixel| {
+                let [r, g, b, a] = pixel.to_srgba_unmultiplied();
+                [b, g, r, a]
+            })
+            .collect();
+        // The monochrome AND mask has word-aligned rows. Alpha is in the BGRA bitmap.
+        let mask = vec![0u16; (size.div_ceil(16) * size) as usize];
         let icon = unsafe {
-            let dpi = GetDpiForSystem();
-            LoadImageW(
-                GetModuleHandleW(null()),
-                icon_resource(palette),
-                IMAGE_ICON,
-                GetSystemMetricsForDpi(SM_CXSMICON, dpi),
-                GetSystemMetricsForDpi(SM_CYSMICON, dpi),
-                0,
+            CreateIcon(
+                null_mut(),
+                size as i32,
+                size as i32,
+                1,
+                32,
+                mask.as_ptr().cast(),
+                bgra.as_ptr(),
             )
         };
         (!icon.is_null()).then_some(Self(icon))
@@ -503,6 +529,48 @@ mod tests {
     fn every_palette_has_a_loadable_tray_icon() {
         for palette in Palette::ALL {
             assert!(Icon::new(palette).is_some(), "{palette:?}");
+        }
+    }
+
+    #[test]
+    fn windows_composites_icon_edges_like_the_app() {
+        use windows_sys::Win32::{
+            Graphics::Gdi::{
+                CreateBitmap, CreateCompatibleDC, DeleteDC, GetBitmapBits, SelectObject,
+            },
+            UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx},
+        };
+        for palette in Palette::ALL {
+            for size in [16, 20, 24, 30, 36, 42, 48] {
+                let icon = Icon::scaled(palette, size).unwrap();
+                let expected = palette.icon_image(size);
+                let n = size as i32;
+                for background in [36u8, 248] {
+                    let mut pixels = vec![[background; 4]; (n * n) as usize];
+                    unsafe {
+                        let dc = CreateCompatibleDC(null_mut());
+                        let bitmap = CreateBitmap(n, n, 1, 32, pixels.as_ptr().cast());
+                        let old = SelectObject(dc, bitmap);
+                        let drawn = DrawIconEx(dc, 0, 0, icon.0, n, n, 0, null_mut(), DI_NORMAL);
+                        SelectObject(dc, old);
+                        let bytes = GetBitmapBits(bitmap, n * n * 4, pixels.as_mut_ptr().cast());
+                        DeleteObject(bitmap);
+                        DeleteDC(dc);
+                        assert_ne!(drawn, 0);
+                        assert_eq!(bytes, n * n * 4);
+                    }
+                    for (color, [b, g, r, _]) in expected.pixels.iter().zip(pixels) {
+                        let under =
+                            (u16::from(background) * u16::from(255 - color.a()) + 127) / 255;
+                        for (actual, channel) in [r, g, b].into_iter().zip(color.to_array()) {
+                            assert!(
+                                actual.abs_diff(channel + under as u8) <= 1,
+                                "{palette:?} {n}px"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -47,7 +47,7 @@ use crate::preferences::Preferences;
 use super::Command;
 use super::event_loop::repaint_hidden_window;
 use super::windows_hotkey::{Capture, Shortcut};
-use super::windows_tray::{TrayIcon, set_taskbar_icon};
+use super::windows_tray::{TrayIcon, WindowIcons};
 
 const CF_UNICODETEXT: u32 = 13;
 const WTS_SESSION_LOCK: WPARAM = 7;
@@ -129,6 +129,7 @@ pub struct Platform {
     hotkey_error: Option<Message>,
     capture: Option<Capture>,
     tray: Option<TrayIcon>,
+    window_icons: WindowIcons,
     event_window: Option<EventWindow>,
     session_watch: SessionWatch,
     copied: Option<(u32, Instant)>,
@@ -143,6 +144,7 @@ impl Platform {
             hotkey_error: None,
             capture: None,
             tray: None,
+            window_icons: WindowIcons::default(),
             event_window: None,
             session_watch: SessionWatch::Detached,
             copied: None,
@@ -258,21 +260,21 @@ impl Platform {
             .is_some_and(|tray| tray.set_visible(visible))
     }
 
-    pub fn bind_main_window(&self, frame: &eframe::Frame) {
+    pub fn bind_main_window(&mut self, frame: &eframe::Frame) {
         if let Ok(handle) = frame.window_handle()
             && let RawWindowHandle::Win32(handle) = handle.as_raw()
         {
             let window = handle.hwnd.get();
-            if self.wake.main_window.swap(window, Ordering::Relaxed) != window {
-                set_taskbar_icon(window as HWND, Palette::current(self.wake.ctx.get()));
-            }
+            self.wake.main_window.store(window, Ordering::Relaxed);
+            self.window_icons
+                .update(window as HWND, Palette::current(self.wake.ctx.get()));
         }
     }
 
-    pub fn set_palette(&self, palette: Palette) {
+    pub fn set_palette(&mut self, palette: Palette) {
         let window = self.wake.main_window.load(Ordering::Relaxed) as HWND;
         if !window.is_null() {
-            set_taskbar_icon(window, palette);
+            self.window_icons.update(window, palette);
         }
         if let Some(tray) = &self.tray {
             tray.set_palette(palette);
@@ -844,16 +846,15 @@ fn native_tray_visibility_roundtrip() {
         hotkey: String::new(),
         ..Default::default()
     };
-    let platform = Platform::new(
+    let mut platform = Platform::new(
         &super::UiContext::from(&egui::Context::default()),
         &prefs,
         Locale::from_code("ru"),
     );
-    let tray = platform.tray.as_ref().expect("tray window");
-    assert!(!tray.is_visible());
+    assert!(!platform.tray.as_ref().expect("tray window").is_visible());
     assert!(platform.can_run_in_background());
     platform.set_palette(Palette::Orbit);
-    assert!(!tray.is_visible());
+    assert!(!platform.tray.as_ref().unwrap().is_visible());
     for visible in [true, false, true, false] {
         assert!(platform.set_tray_visible(visible));
         platform.set_palette(if visible {
@@ -861,7 +862,7 @@ fn native_tray_visibility_roundtrip() {
         } else {
             Palette::Spark
         });
-        assert_eq!(tray.is_visible(), visible);
+        assert_eq!(platform.tray.as_ref().unwrap().is_visible(), visible);
         assert!(platform.can_run_in_background());
     }
 }

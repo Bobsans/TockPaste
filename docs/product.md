@@ -5,7 +5,7 @@
 1. Press `Ctrl+Alt+Y` by default (Control + Option + Y on macOS). Existing profiles keep their saved combination. On Wayland, use the shortcut confirmed by the desktop. On any platform, click the magnifying glass in the title bar. If the global shortcut is unavailable, you can also use **Find and copy a code** in Settings.
 2. The quick panel opens with the search field focused. If you need to unlock the vault, enter the master password in the panel first. Focus moves to search after you unlock.
 3. Search by service, record title, or account. The first match is selected automatically. Use the arrow keys to select another record or `Esc` to close the panel. Check the account label to distinguish records with the same title.
-4. Press `Enter` or click a record to copy its code. The footer shows the keyboard shortcut. If the code expires in less than three seconds, the panel shows a progress indicator and waits for a new code. The panel closes after copying.
+4. Press `Enter` or click a record to copy its code. If fewer than three seconds remain, the selected row shows **Waiting for code** and a countdown. Press `Esc` to cancel. Otherwise, the panel copies the new code and closes.
 5. Paste the code into the destination field yourself, for example with `Ctrl+V` on Windows.
 
 ## Quick panel and main window
@@ -24,27 +24,29 @@ On Windows, the quick panel opens on the monitor with the pointer. It should fit
 └─────────────────────────────────────┘
 ```
 
-The panel follows the system’s light and dark themes, highlights the active row, and uses generous spacing and a short opening animation. It supports high contrast, keyboard navigation, and the system setting for disabling animations.
+The panel follows the theme and palette you choose in Settings. It highlights the active row and supports keyboard navigation. On Windows, the app respects the system setting for disabling animations.
 
-Both lists show the seconds remaining and a countdown ring next to each record. TockPaste calculates the selected record’s code when you copy it. A single desktop notification reports success or a copy error. On Windows, it appears at the bottom of the monitor with the pointer. Its background follows your transparency setting while the text and icon stay opaque. Clicks pass through to the window underneath.
+Both lists show the seconds remaining and a countdown ring next to each record. A desktop notification reports success or a copy error. On Windows, it appears at the bottom of the monitor with the pointer. Its background follows your transparency setting while the text and icon stay opaque. Clicks pass through to the window underneath.
 
-The main window shows search, sorting, and records on the left. The selected record’s details appear on the right. Dots indicate the length of the code. After copying, the button briefly shows a checkmark. Click the pencil to edit a record. The **…** menu lets you copy a code, edit a record, or delete it after confirmation.
+The main window shows search, sorting, and records on the left. Choose **Manual** to reorder records with the dotted handle on the right of a row, or **Alphabetical** to sort by name. Pressing a row keeps it highlighted until you release the mouse button.
 
-Click the vault name to create a vault, open another vault or encrypted backup, save a backup of the current vault, or view app information. Hover over the vault name to see its full path.
+The selected record’s details appear on the right. By default, dots indicate the length of the code. You can [show the digits](#code-visibility) without copying them. The **Copy code** button shows a countdown if it needs to wait for a fresh code, then briefly shows a checkmark. Click the pencil to edit a record. The **…** menu lets you copy a code, edit a record, or delete it after confirmation.
+
+Click the vault name to create a vault, open another vault or encrypted backup, or save a backup of the current vault. Hover over the name to see its full path. The app version and licenses are under **Settings → About**.
 
 ## Add or import records
 
-Click **+ Add** and enter a Base32 secret, paste an `otpauth://totp/…` link, open a PNG or JPEG containing a QR code, or scan a QR code with the camera. Switching tabs or expanding TOTP settings changes only the dialog’s height. The camera preview preserves the image’s aspect ratio.
+Click **+ Add** and enter a Base32 secret, paste an `otpauth://totp/…` link, or choose the QR code tab. Drop one or more PNG or JPEG files onto the QR area or click it to browse. Turning on the camera shows live video in the same area, preserving the image’s aspect ratio. If multiple cameras are available, choose one next to the button that turns the camera off. Switching tabs or expanding TOTP settings changes only the dialog’s height.
 
 For a single record, review the service, account, and TOTP settings before saving. For a batch export from Google Authenticator, scan all the QR codes, review the records, and confirm the import.
 
-Selected images are processed in order in the background. Wait for processing to finish or stop the camera before confirming the final list. Closing the dialog or switching import methods discards pending results.
+Dropping files onto the live preview or choosing images from the file picker stops the camera. TockPaste processes the images in order in the background. Wait for processing to finish or turn off the camera before confirming the final list. Closing the dialog or switching import tabs discards pending results.
 
 Scanning the same part again is safe. If two QR codes claim the same export part but contain different data, TockPaste blocks the import. Choose **Restart import** and scan one complete export.
 
 ## Appearance and licenses
 
-In **Settings → Interface**, choose **System**, **Light**, or **Dark**. You can independently select Sand (the default), Orbit, Layers, Spark, or Graphite. In dark mode, Graphite combines a nearly black background with silver accents. The colors and hourglass icons in the window and tray update immediately and persist across restarts. The executable’s icon stays Sand.
+In **Settings → Interface**, choose **Auto** to follow the system theme, or select **Light** or **Dark**. You can independently select Sand (the default), Orbit, Layers, Spark, or Graphite. In dark mode, Graphite combines a nearly black background with silver accents. The colors and hourglass icons in the window and tray update immediately and persist across restarts. On Windows, the running app’s taskbar icon also follows the palette. The executable’s icon stays Sand.
 
 On Windows systems with Acrylic, **Transparency** ranges from 0% to 46% and defaults to 20%. At 0% the background is opaque. The record card and input forms always stay opaque. If Acrylic is unavailable, TockPaste uses a solid background.
 
@@ -60,7 +62,7 @@ On Windows, combine typing keys with Ctrl, Alt, or the Windows key. Shift alone 
 
 On Linux, turning on background startup may prompt you to replace a customized XDG autostart entry. Cancel to keep your changes. If you edit the entry while the prompt is open, TockPaste will not replace the changed file. When setup of the labwc hook fails, TockPaste restores the previous entry only if its own write is still unchanged.
 
-- **Windows.** Closing the main window leaves TockPaste running in the background. To restore a hidden icon, open the quick panel and click the gear in the lower right. Settings remain available while the vault is locked. If the shortcut is unavailable, launch TockPaste again to open the main window.
+- **Windows.** Closing the main window leaves TockPaste running in the background. Right-click its tray icon to open the menu without restoring the window. If you turned off the icon, open the quick panel, click the gear in the lower right and enable **Settings → Quick access → Show icon in system tray**. Settings remain available while the vault is locked. If the shortcut is unavailable, launch TockPaste again to open the main window.
 - **Linux.** The icon requires a StatusNotifierItem or AppIndicator tray. On X11 and XWayland, minimizing keeps the dock icon and closing the main window removes it. Native Wayland uses minimization. If you turn off the tray icon, TockPaste stays in the background as long as it can receive a launch request or a shortcut. Launch TockPaste again to restore the main window. If the desktop unexpectedly loses an enabled tray, the hidden window reopens.
 
   Closing the window keeps the current unlock session. **Lock** protects the vault immediately. To end the process, click the vault name (or **File**) and choose **Quit**. If the app has exited, running `tockpaste --quick` starts directly in the quick panel. A locked vault or per-request access mode still requires an unlock there.
@@ -77,6 +79,16 @@ Under **Settings → Interface → Language**, choose one of the 15 built-in lan
 If a value in `preferences.json` is incompatible with this version, TockPaste keeps the fields it can read and shows a warning. Before replacing damaged settings, it saves the original bytes in a separate `preferences-recovery-*.json` file next to the settings file. That copy may contain the last vault path. Keep it private.
 
 If the file cannot be read or exceeds 32 KiB, settings changes only affect the current session. Restore access or repair the file, then restart TockPaste. If the last vault path could not be recovered, choose **Open vault** and select it manually. Settings recovery does not modify your vault.
+
+## Code visibility
+
+Open the vault and go to **Settings → Security → Code visibility**. This setting controls the selected record in the main window. The quick panel and the record list never show code digits.
+
+- **Always hide** shows dots and keeps the copy button available. This is the default.
+- **Show on click** adds an eye button. Click it again to hide the code. Switching records, opening settings, hiding the main window or locking the vault also hides it.
+- **Always show** displays the current code and updates it when it expires. There is no eye button.
+
+Enabling **Require a password for every code** changes **Always show** to **Show on click** and removes **Always show** from the list. Each reveal then requires a separate unlock. The code disappears when it expires, and copying still requires its own unlock. Turning off the password requirement leaves the current visibility choice in place.
 
 ## Master password
 

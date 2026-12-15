@@ -17,6 +17,32 @@ pub enum Appearance {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CodeDisplay {
+    #[default]
+    Hidden,
+    OnDemand,
+    Always,
+}
+
+impl CodeDisplay {
+    pub fn for_access(self, access: tockpaste_core::AccessMode) -> Self {
+        if access == tockpaste_core::AccessMode::EveryRequest && self == Self::Always {
+            Self::OnDemand
+        } else {
+            self
+        }
+    }
+
+    pub fn label(self, locale: Locale) -> &'static str {
+        locale.text(match self {
+            Self::Hidden => "code_hidden",
+            Self::OnDemand => "code_on_demand",
+            Self::Always => "code_always",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecordOrder {
     #[default]
     Manual,
@@ -69,6 +95,7 @@ pub struct Preferences {
     pub palette: Palette,
     pub transparency: u8,
     pub record_order: RecordOrder,
+    pub code_display: CodeDisplay,
     pub hotkey: String,
     pub show_tray_icon: bool,
     pub check_for_updates: bool,
@@ -87,6 +114,7 @@ impl Default for Preferences {
             palette: Palette::default(),
             transparency: 20,
             record_order: RecordOrder::Manual,
+            code_display: CodeDisplay::default(),
             hotkey: "Ctrl+Alt+Y".into(),
             show_tray_icon: true,
             check_for_updates: true,
@@ -94,6 +122,26 @@ impl Default for Preferences {
             extra: Default::default(),
             profile: Profile::Missing,
         }
+    }
+}
+
+#[test]
+fn legacy_profiles_hide_codes_and_display_modes_round_trip() {
+    let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+    assert!(prefs.code_display == CodeDisplay::Hidden);
+    for mode in [
+        CodeDisplay::OnDemand,
+        CodeDisplay::Always,
+        CodeDisplay::Hidden,
+    ] {
+        prefs.code_display = mode;
+        let saved = serde_json::to_string(&prefs).unwrap();
+        assert!(
+            serde_json::from_str::<Preferences>(&saved)
+                .unwrap()
+                .code_display
+                == mode
+        );
     }
 }
 

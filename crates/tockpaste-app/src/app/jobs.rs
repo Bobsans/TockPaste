@@ -195,7 +195,7 @@ impl TockPaste {
                 self.query.clear();
                 self.selected = 0;
                 self.page = Page::Entries;
-                if self.preferences.last_file != self.path {
+                if self.restrict_code_display() || self.preferences.last_file != self.path {
                     self.preferences.last_file = self.path.clone();
                     self.save_preferences();
                 }
@@ -385,6 +385,19 @@ impl TockPaste {
         );
     }
 
+    fn restrict_code_display(&mut self) -> bool {
+        let Some(vault) = self.vault.as_ref() else {
+            return false;
+        };
+        let mode = self
+            .preferences
+            .code_display
+            .for_access(vault.access_mode());
+        let changed = self.preferences.code_display != mode;
+        self.preferences.code_display = mode;
+        changed
+    }
+
     pub fn toggle_per_code(&mut self) {
         let Some(vault) = self.vault.as_mut() else {
             return;
@@ -393,7 +406,13 @@ impl TockPaste {
             self.set_dialog(Dialog::ConfirmSession(PasswordEntry::default()));
         } else {
             match vault.set_access_mode(AccessMode::EveryRequest) {
-                Ok(()) => self.close_quick(),
+                Ok(()) => {
+                    self.close_quick();
+                    self.revealed_code = None;
+                    if self.restrict_code_display() {
+                        self.save_preferences();
+                    }
+                }
                 Err(error) => self.flash = Some((error.into(), true)),
             }
         }
@@ -701,6 +720,75 @@ mod tests {
                 .access_mode()
                 == AccessMode::Session
         );
+    }
+
+    #[test]
+    fn revealing_a_protected_code_consumes_one_unlock_without_copying() {
+        use crate::preferences::{CodeDisplay, Profile};
+        use tockpaste_core::{Parameters, Record};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.tockpaste");
+        let locks = directory.path().join("locks");
+        let mut vault = Vault::create(&path, "test password", locks.clone()).unwrap();
+        let record = Record::from_base32(
+            "Example",
+            "test@example.com",
+            "",
+            "JBSWY3DPEHPK3PXP",
+            Parameters::default(),
+        )
+        .unwrap();
+        vault.replace_records(vec![record.clone()]).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = app_with_panel(&ctx);
+        app.close_quick();
+        app.path = Some(path.clone());
+        app.vault = Some(vault);
+        app.preferences.profile = Profile::Unreadable; // Never write the user's profile.
+        app.preferences.code_display = CodeDisplay::OnDemand;
+        app.toggle_code(&ctx);
+        assert!(app.revealed_code.as_ref().unwrap().valid_for(
+            0,
+            &record,
+            AccessMode::Session,
+            Some(0)
+        ));
+        app.toggle_code(&ctx);
+        assert!(app.revealed_code.is_none());
+        app.preferences.code_display = CodeDisplay::Always;
+        app.toggle_per_code();
+        assert!(app.preferences.code_display == CodeDisplay::OnDemand);
+        assert!(app.vault.as_ref().unwrap().access_mode() == AccessMode::EveryRequest);
+
+        app.toggle_code(&ctx);
+        assert!(!app.finish_code_request(&ctx));
+        app.close_quick();
+        assert!(app.revealed_code.is_none());
+        app.toggle_code(&ctx);
+        let kind = JobKind::Open(UnlockTarget::Quick);
+        let error = Vault::open(&path, "wrong", locks.clone()).err().unwrap();
+        app.job_error(kind, error.into());
+        assert!(!app.finish_code_request(&ctx));
+        assert!(app.revealed_code.is_none());
+        let unlocked = Vault::open(&path, "test password", locks).unwrap();
+        app.apply_job_result(kind, unlocked.into());
+        let now = tockpaste_core::unix_time().unwrap();
+        assert!(app.finish_code_request(&ctx));
+        assert!(app.quick.is_none() && app.copied.is_none() && app.pending_copy.is_none());
+        let grant = app.revealed_code.as_ref().unwrap();
+        let matches =
+            |index, time| grant.valid_for(index, &record, AccessMode::EveryRequest, Some(time));
+        let now = if matches(0, now) {
+            now
+        } else {
+            tockpaste_core::unix_time().unwrap()
+        };
+        assert!(matches(0, now));
+        assert!(!matches(1, now));
+        assert!(!matches(0, now + record.remaining(now)));
+        app.lock();
+        assert!(app.revealed_code.is_none());
     }
 
     #[test]

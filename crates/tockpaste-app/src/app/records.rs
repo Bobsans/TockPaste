@@ -90,6 +90,7 @@ fn import_indices(existing: &[Record], imported: &[Record]) -> Result<Vec<usize>
 
 impl TockPaste {
     pub(super) fn invalidate_record_filters(&mut self) {
+        self.revealed_code = None;
         self.pending_copy = None;
         self.copied = None;
         self.record_filter = RecordFilter::default();

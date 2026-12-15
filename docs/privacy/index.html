@@ -76,16 +76,17 @@
   <b>TockPaste</b><span>Published by Bobsans</span>
 </header>
 <h1>Privacy policy</h1>
-<time datetime="2026-12-14">Last updated December 14, 2026</time>
+<time datetime="2026-12-15">Last updated December 15, 2026</time>
 <p class="summary">TockPaste works offline. You don’t need an account with us. We don’t receive your vault, master password, setup keys or one-time codes. The app has no advertising, analytics or cloud sync.</p>
 
 <h2>What stays on your device</h2>
 <p>When you add an account, TockPaste stores its service name, account label (which may be an email address), optional title, secret key and code settings in the vault file you choose. It uses the key and your device’s clock to generate time-based one-time passwords (TOTP). Searches run on your device.</p>
 <p>Your master password is used locally to derive an encryption key with Argon2id. TockPaste encrypts the vault with AES-256-GCM. It needs access to decrypted records while you use an unlocked vault. Lock the vault or quit the app to end the session. Closing the window can leave the app running in the system tray.</p>
-<p>App preferences are separate from the encrypted vault. They include the last vault path, appearance, language, record order, shortcut and tray settings. A file path can reveal your Windows user name or a folder name.</p>
+<p>App preferences are separate from the encrypted vault. They include the last vault path, appearance, language, record order, code visibility, shortcut and tray settings. A file path can reveal your Windows user name or a folder name.</p>
+<p>Codes are hidden by default. You can show a code on screen without copying it. TockPaste saves your display preference locally. It does not save generated codes or the current state of the eye button in your preferences.</p>
 
 <h2>Camera and imports</h2>
-<p>When you choose camera import, TockPaste uses the camera to scan QR codes. It processes frames in memory on your device and does not save or upload the video. You can instead open a QR image, paste a setup link or enter a key by hand. The app leaves the original image file where you stored it. Keep export images private because they can contain secret keys.</p>
+<p>When you turn on the camera to scan QR codes, TockPaste processes frames in memory on your device and does not save or upload the video. You can also drop QR images onto the import area, browse for files, paste a setup link or enter a key by hand. The app leaves the original images where you stored them. Keep export images private because they can contain secret keys.</p>
 
 <h2>Windows Hello</h2>
 <p>If you enable Windows Hello for a vault, Windows handles the verification. TockPaste receives the result and never receives your PIN, face or fingerprint. It stores a protected copy of the vault key in local app data and uses Windows Data Protection (DPAPI) under your Windows account. You can turn off Windows Hello for the vault in Settings. Keep your master password for recovery on another device.</p>

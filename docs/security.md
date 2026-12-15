@@ -37,6 +37,10 @@ Password derivation runs in a worker. The main event loop checks the current vau
 - **At startup and for every request.** The main window keeps the editing key and records until you lock the vault or quit. Each code request uses a separate temporary session. Copying a code or closing the panel releases that temporary session. Switching to session-wide access requires the master password again. TockPaste checks the vault path and encrypted snapshot before applying the change.
 - **Only at startup.** The vault stays unlocked until you lock it or quit. TockPaste keeps the master password and key in memory only as long as the chosen mode requires, minimizes copies of sensitive data, and clears mutable buffers under its control. Locking the vault or choosing **Quit** cancels pending requests.
 
+Code digits are hidden by default. TockPaste saves the [visibility preference](product.md#code-visibility) in the local app profile. It applies across vaults on that device. The eye button’s current state stays in memory. Revealing a code leaves the clipboard unchanged.
+
+Per-request access disables **Always show**. Enabling this protection or opening a protected vault in the main window resets **Always show** to **Show on click**. A successful reveal releases the temporary session and authorizes only the selected record's current TOTP time step. Copying that code or revealing the next one requires another unlock.
+
 Logs, settings outside the vault, notifications, and diagnostics exclude passwords, secrets, import links, and codes. Code generation, search, and QR decoding run locally.
 
 ### Clipboard

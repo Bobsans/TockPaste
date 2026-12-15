@@ -141,28 +141,28 @@ pub(super) fn rows<T: Copy>(
         let left = rect.left() + if item.icon.is_some() { 40.0 } else { 12.0 };
         let available =
             (rect.right() - left - if item.icon.is_some() { 12.0 } else { 36.0 }).max(0.0);
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            item.label.to_owned(),
-            FontId::proportional(14.0),
-            ink,
-        );
-        job.wrap.max_width = available;
-        job.wrap.max_rows = 1;
-        let text = ui.painter().layout_job(job);
-        let elided = text.elided;
-        ui.painter().galley(
-            egui::pos2(left, rect.center().y - text.size().y / 2.0),
-            text,
-            ink,
-        );
-        if elided {
-            response.clone().on_hover_text(item.label);
-        }
+        paint_label(ui, &response, item.label, ink, left, available);
         if response.clicked() {
             selected = Some(item.value);
         }
     }
     selected
+}
+
+fn paint_label(ui: &Ui, response: &Response, label: &str, ink: Color32, left: f32, available: f32) {
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(label.to_owned(), FontId::proportional(14.0), ink);
+    job.wrap.max_width = available;
+    job.wrap.max_rows = 1;
+    let text = ui.painter().layout_job(job);
+    if text.elided {
+        response.clone().on_hover_text(label);
+    }
+    ui.painter().galley(
+        egui::pos2(left, response.rect.center().y - text.size().y / 2.0),
+        text,
+        ink,
+    );
 }
 
 pub(super) fn popup<T: Copy>(
@@ -215,14 +215,22 @@ pub(super) fn dropdown<T: Copy>(
 ) -> Option<T> {
     let response = ui.add_sized(
         [width, 36.0],
-        Button::new((
-            RichText::new(label).size(14.0),
-            ActionIcon::ChevronDown.text(),
-        ))
-        .fill(ui.visuals().extreme_bg_color)
-        .truncate()
-        .corner_radius(9),
+        Button::new(egui::Atoms::default())
+            .fill(ui.visuals().extreme_bg_color)
+            .corner_radius(9),
     );
+    let ink = ui.visuals().text_color();
+    let left = response.rect.left() + 12.0;
+    let arrow = response.rect.right_center() - vec2(17.0, 0.0);
+    paint_label(
+        ui,
+        &response,
+        label,
+        ink,
+        left,
+        (arrow.x - 14.0 - left).max(0.0),
+    );
+    ActionIcon::ChevronDown.paint(ui.painter(), arrow, 16.0, ink);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), label)
     });
@@ -311,6 +319,59 @@ mod tests {
                 modifiers: Modifiers::NONE,
             },
         ]
+    }
+
+    #[test]
+    fn dropdown_chevron_stays_at_the_right_edge_as_labels_change() {
+        let ctx = egui::Context::default();
+        crate::views::configure_style(&ctx);
+        let chevron = ActionIcon::ChevronDown.glyph().to_string();
+        for width in [116.0, 176.0, 228.0] {
+            for layout in [
+                Layout::left_to_right(Align::Center),
+                Layout::right_to_left(Align::Center),
+            ] {
+                for label in [
+                    "Авто",
+                    "SHA-256",
+                    "Very long camera name that must be truncated",
+                ] {
+                    let output = ctx.run_ui(RawInput::default(), |root| {
+                        egui::CentralPanel::default().show_inside(root, |ui| {
+                            ui.with_layout(layout, |ui| {
+                                dropdown(ui, label, &[Item::option(0, label, true)], width);
+                            });
+                        });
+                    });
+                    let field = output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r) if (r.rect.width() - width).abs() < 0.1 => {
+                                Some(r.rect)
+                            }
+                            _ => None,
+                        })
+                        .expect("dropdown frame");
+                    let text = |value: &str| {
+                        output
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Text(t) if t.galley.text() == value => {
+                                    Some(t.visual_bounding_rect())
+                                }
+                                _ => None,
+                            })
+                            .expect("dropdown text")
+                    };
+                    let arrow = text(&chevron);
+                    let inset = field.right() - arrow.center().x;
+                    assert!((inset - 17.0).abs() <= 0.51, "{label}: {inset}");
+                    assert!(text(label).right() + 4.0 < arrow.left());
+                }
+            }
+        }
     }
 
     #[test]

@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Choose **Always hide**, **Show on click**, or **Always show** under **Settings → Security → Code visibility**. Codes stay hidden by default. If you require a password for every code, the eye button reveals only the current code after a separate unlock. Continuous display is unavailable in this mode.
+- Drop one or more PNG or JPEG files onto the **QR code** tab. You can also click the same area to browse or turn on the camera for a live preview.
+
+### Changed
+
+- Record highlights now stay visible while you press the mouse button. The selection indicator animates when you change records, and the countdown rings stay aligned as the numbers change.
+- Drop-down arrows stay at the right edge of each field. Title bar actions use the same borderless highlight as the window controls.
+
+### Fixed
+
+- On Windows, the tray menu opens even when the main window is hidden or the app started in the background.
+- Small hourglass icons have smoother edges in the app, on the Windows taskbar and in the Windows notification area.
+
 ## [1.0.0] — 2026-12-14
 
 This is the first stable release of TockPaste for Windows, Linux, and macOS. Existing vaults open with your current master password. No conversion or reimport is needed.

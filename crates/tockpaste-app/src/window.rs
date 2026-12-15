@@ -108,6 +108,18 @@ pub fn forget_child_position(ctx: &egui::Context, id: ViewportId) {
     ctx.data_mut(|data| data.remove::<egui::Pos2>(id.0));
 }
 
+pub fn file_drag_position(input: &egui::InputState) -> Option<egui::Pos2> {
+    // OLE owns the pointer during a drag. winit delivers file events without coordinates.
+    #[cfg(windows)]
+    if let Some(viewport) = input.viewport().inner_rect
+        && let Some([x, y]) = native::cursor_position()
+    {
+        let screen = vec2(x as f32, y as f32) / input.pixels_per_point();
+        return Some((screen - viewport.min.to_vec2()).to_pos2());
+    }
+    input.pointer.hover_pos()
+}
+
 pub fn background_opacity(transparency: u8) -> f32 {
     1.0 - f32::from(transparency.min(46)) / 100.0
 }
@@ -121,23 +133,20 @@ fn shell_color(base: Color32, glass: bool, transparency: u8) -> Color32 {
 }
 
 pub fn app_mark(ui: &mut Ui, size: f32) {
-    let texture = icon_texture(ui.ctx(), Palette::current(ui.ctx()));
+    let texture = icon_texture(ui.ctx(), Palette::current(ui.ctx()), size);
     ui.image((texture.id(), Vec2::splat(size)));
 }
 
-pub fn icon_texture(ctx: &egui::Context, palette: Palette) -> egui::TextureHandle {
-    let id = egui::Id::new(("tockpaste-app-mark", palette));
+pub fn icon_texture(ctx: &egui::Context, palette: Palette, size: f32) -> egui::TextureHandle {
+    // egui-wgpu uploads only one mip level, so downsample at the display scale.
+    let pixels = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
+    let id = egui::Id::new(("tockpaste-app-mark", palette, pixels));
     ctx.data(|data| data.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
-            let icon = palette.icon();
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [icon.width as usize, icon.height as usize],
-                &icon.rgba,
-            );
             let texture = ctx.load_texture(
                 "tockpaste-app-mark",
-                image,
-                egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)),
+                palette.icon_image(pixels),
+                egui::TextureOptions::LINEAR,
             );
             ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
             texture
@@ -340,6 +349,46 @@ fn edge(value: f32, min: f32, max: f32) -> i8 {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn icon_edges_are_antialiased_at_small_sizes() {
+        for palette in Palette::ALL {
+            for size in [16, 20, 24, 25, 26, 32, 36, 48, 64] {
+                let image = palette.icon_image(size);
+                let center = size as usize / 2;
+                assert_eq!(image[(0, 0)], Color32::TRANSPARENT);
+                assert_eq!(image[(center, center)].a(), 255);
+                assert!(image.pixels.iter().any(|p| (32..=223).contains(&p.a())));
+                assert!(
+                    image
+                        .pixels
+                        .iter()
+                        .all(|p| p.r().max(p.g()).max(p.b()) <= p.a())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn icon_textures_follow_physical_pixel_size() {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(1.25);
+        let _ = ctx.run_ui(input, |ui| {
+            let header = icon_texture(ui.ctx(), Palette::Sand, 25.0);
+            let about = icon_texture(ui.ctx(), Palette::Sand, 48.0);
+            assert_eq!(header.size(), [31; 2]);
+            assert_eq!(about.size(), [60; 2]);
+            assert_eq!(
+                header.id(),
+                icon_texture(ui.ctx(), Palette::Sand, 25.0).id()
+            );
+        });
+    }
 
     #[test]
     fn only_a_composited_backdrop_allows_translucency() {
@@ -764,12 +813,16 @@ mod native {
     use super::NativeFrame;
     pub use windows_sys::Win32::Graphics::Gdi::HMONITOR;
 
-    pub fn cursor_monitor() -> Option<HMONITOR> {
+    pub fn cursor_position() -> Option<[i32; 2]> {
         let mut cursor = POINT::default();
         if unsafe { GetCursorPos(&mut cursor) } == 0 {
             return None;
         }
-        monitor_at([cursor.x, cursor.y])
+        Some([cursor.x, cursor.y])
+    }
+
+    pub fn cursor_monitor() -> Option<HMONITOR> {
+        cursor_position().and_then(monitor_at)
     }
 
     pub fn monitor_at([x, y]: [i32; 2]) -> Option<HMONITOR> {
