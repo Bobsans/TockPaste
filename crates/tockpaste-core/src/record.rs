@@ -203,6 +203,13 @@ impl Record {
             .decode_utf8()
             .map_err(|_| RecordError::Uri)?;
         let (prefix, account) = label.split_once(':').unwrap_or(("", &label));
+        // query_pairs replaces malformed UTF-8. Validate before that conversion,
+        // keeping the form decoder's handling of '+' and escaped delimiters.
+        if let Some(query) = url.query().filter(|query| query.contains('%')) {
+            let mut decoded = Zeroizing::new(Vec::with_capacity(query.len()));
+            decoded.extend(percent_decode_str(query));
+            std::str::from_utf8(&decoded).map_err(|_| RecordError::Uri)?;
+        }
         let mut issuer = String::new();
         let mut secret = Zeroizing::new(String::new());
         let mut parameters = Parameters::default();
@@ -531,6 +538,21 @@ mod tests {
                 original.same_otp(&other)
             );
         }
+    }
+
+    #[test]
+    fn query_rejects_invalid_utf8_but_preserves_encoded_issuer_text() {
+        let parse = |issuer: &str| {
+            Record::from_uri(&format!(
+                "otpauth://totp/demo?secret=AAAAAAAAAAAAAAAA&issuer={issuer}"
+            ))
+        };
+        for issuer in ["%FF", "%FE", "%C3", "%E2%28%A1"] {
+            assert!(matches!(parse(issuer), Err(RecordError::Uri)));
+        }
+        assert_eq!(parse("%EF%BF%BD").unwrap().service(), "\u{fffd}");
+        assert_eq!(parse("%D0%90+%2B+%26").unwrap().service(), "А + &");
+        assert!(matches!(parse("one&%69ssuer=two"), Err(RecordError::Uri)));
     }
 
     #[test]

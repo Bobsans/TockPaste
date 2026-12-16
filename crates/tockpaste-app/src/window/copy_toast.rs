@@ -49,9 +49,35 @@ pub struct DesktopCopyToast {
 struct Animation {
     surface: RefCell<Option<Surface>>,
     started: Instant,
-    duration: Duration,
+    timing: ToastTiming,
     opacity: Cell<u8>,
     holding: Cell<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct ToastTiming {
+    duration: Duration,
+    motion: bool,
+}
+
+impl ToastTiming {
+    fn opacity(self, elapsed: Duration) -> u8 {
+        if elapsed >= self.duration {
+            0
+        } else if self.motion {
+            animation_opacity(elapsed, self.duration)
+        } else {
+            255
+        }
+    }
+
+    fn initial_timer_ms(self) -> u32 {
+        if self.motion {
+            FRAME_INTERVAL_MS
+        } else {
+            self.duration.as_millis().clamp(1, u32::MAX as u128) as u32
+        }
+    }
 }
 
 struct Surface {
@@ -164,14 +190,19 @@ impl DesktopCopyToast {
             x: area.left + (area.right - area.left - width) / 2,
             y: (area.bottom - height - scale(32, dpi)).max(area.top),
         };
-        let positioned = surface.present(window, Some(&position), 0);
+        let timing = ToastTiming {
+            duration,
+            motion: super::motion_enabled(),
+        };
+        let initial = timing.opacity(Duration::ZERO);
+        let positioned = surface.present(window, Some(&position), initial);
         let toast = Self {
             window,
             animation: Box::new(Animation {
                 surface: RefCell::new(Some(surface)),
                 started: Instant::now(),
-                duration,
-                opacity: Cell::new(0),
+                timing,
+                opacity: Cell::new(initial),
                 holding: Cell::new(false),
             }),
         };
@@ -182,7 +213,7 @@ impl DesktopCopyToast {
                 (&*toast.animation as *const Animation) as isize,
             );
             if !positioned
-                || SetTimer(window, ANIMATION_TIMER, FRAME_INTERVAL_MS, None) == 0
+                || SetTimer(window, ANIMATION_TIMER, timing.initial_timer_ms(), None) == 0
                 || SetWindowPos(
                     window,
                     HWND_TOPMOST,
@@ -230,12 +261,12 @@ unsafe extern "system" fn window_proc(
 impl Animation {
     fn tick(&self, window: HWND) {
         let elapsed = self.started.elapsed();
-        let remaining = self.duration.saturating_sub(elapsed);
-        if remaining.is_zero() {
+        let remaining = self.timing.duration.saturating_sub(elapsed);
+        if !self.timing.motion || remaining.is_zero() {
             self.hide(window);
             return;
         }
-        let opacity = animation_opacity(elapsed, self.duration);
+        let opacity = self.timing.opacity(elapsed);
         if opacity != self.opacity.get()
             && self
                 .surface
@@ -245,8 +276,8 @@ impl Animation {
         {
             self.opacity.set(opacity);
         }
-        let fade_in = FADE_IN.min(self.duration / 2);
-        let fade_out = FADE_OUT.min(self.duration / 2);
+        let fade_in = FADE_IN.min(self.timing.duration / 2);
+        let fade_out = FADE_OUT.min(self.timing.duration / 2);
         if elapsed >= fade_in && remaining > fade_out {
             let hold_ms = ((remaining - fade_out).as_millis() as u32 + 1).max(FRAME_INTERVAL_MS);
             if unsafe { SetTimer(window, ANIMATION_TIMER, hold_ms, None) } != 0 {
@@ -638,9 +669,29 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_shows_the_toast_immediately_until_its_single_timer() {
+        for ms in [1800, 3000] {
+            let timing = ToastTiming {
+                duration: Duration::from_millis(ms),
+                motion: false,
+            };
+            assert_eq!(timing.initial_timer_ms(), ms as u32);
+            for time in [0, 75, ms - 1] {
+                assert_eq!(timing.opacity(Duration::from_millis(time)), 255);
+            }
+            assert_eq!(timing.opacity(timing.duration), 0);
+        }
+    }
+
+    #[test]
     fn toast_fades_in_and_out_around_its_reading_time() {
         let duration = Duration::from_millis(1800);
-        let opacity = |ms| animation_opacity(Duration::from_millis(ms), duration);
+        let timing = ToastTiming {
+            duration,
+            motion: true,
+        };
+        assert_eq!(timing.initial_timer_ms(), FRAME_INTERVAL_MS);
+        let opacity = |ms| timing.opacity(Duration::from_millis(ms));
         assert_eq!(opacity(0), 0);
         assert!(0 < opacity(40) && opacity(40) < opacity(100));
         assert_eq!(opacity(150), 255);

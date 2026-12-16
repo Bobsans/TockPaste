@@ -138,7 +138,8 @@ fn capture(gl: std::sync::Arc<glow::Context>) {
                         example("Figma", "alex@example.com"),
                         example("Slack", "team@example.org"),
                         example("Trello", "alex@example.com"),
-                    ];
+                    ]
+                    .into();
                     app.dialog = Some(Dialog::Record(Box::new(draft)));
                 }
                 "04-settings" => app.page = Page::Settings,

@@ -261,6 +261,42 @@ pub struct Enrollment {
     pending_path: Option<PathBuf>,
 }
 
+// Unlike password rotation, enabling Hello uses the current key version.
+// The final name would make this binding immediately usable.
+pub struct PendingEnable {
+    file: tempfile::NamedTempFile,
+    destination: PathBuf,
+    previous: Option<Credential>,
+}
+
+impl PendingEnable {
+    pub fn commit(self, vault: &Vault) -> Result<Option<Message>, Message> {
+        if Vault::file_key_version(vault.path()).ok() != Some(vault.key_version()) {
+            return Err(tockpaste_core::StorageError::Changed.into());
+        }
+        if let Some(previous) = self.previous {
+            self.file.persist(self.destination).map_err(|_| IO_ERROR)?;
+            if !previous.retire() {
+                return Ok(Some(Message::new("hello_remove_key_error")));
+            }
+        } else {
+            self.file
+                .persist_noclobber(self.destination)
+                .map_err(|_| IO_ERROR)?;
+        }
+        Ok(None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulated(file: tempfile::NamedTempFile, destination: PathBuf) -> Self {
+        Self {
+            file,
+            destination,
+            previous: None,
+        }
+    }
+}
+
 impl Enrollment {
     pub fn stage(
         path: &Path,
@@ -276,11 +312,11 @@ impl Enrollment {
         })
     }
 
-    pub fn enable(
+    pub fn prepare_enable(
         vault: &Vault,
         window: isize,
         ceremony: &Ceremony,
-    ) -> Result<Option<Message>, Message> {
+    ) -> Result<Option<PendingEnable>, Message> {
         let path = vault.path();
         let previous = Binding::load(path)?;
         if previous
@@ -292,18 +328,11 @@ impl Enrollment {
         let binding = Self::confirmed_binding(window, ceremony, |key| vault.seal_local_key(key))?;
         let (file, destination) = Self::write(path, &binding).map_err(|_| IO_ERROR)?;
         ceremony.check()?;
-        if Vault::file_key_version(path).ok() != Some(vault.key_version()) {
-            return Err(tockpaste_core::StorageError::Changed.into());
-        }
-        if let Some(previous) = previous {
-            file.persist(destination).map_err(|_| IO_ERROR)?;
-            if !previous.credential.retire() {
-                return Ok(Some(Message::new("hello_remove_key_error")));
-            }
-        } else {
-            file.persist_noclobber(destination).map_err(|_| IO_ERROR)?;
-        }
-        Ok(None)
+        Ok(Some(PendingEnable {
+            file,
+            destination,
+            previous: previous.map(|binding| binding.credential),
+        }))
     }
 
     fn confirmed_binding(
@@ -361,6 +390,28 @@ fn valid_credential_id(len: usize) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pending_setup_rechecks_the_vault_and_preserves_a_competing_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.tockpaste");
+        let vault = Vault::create(&path, "test", dir.path().join("locks")).unwrap();
+        let prepare = |name| {
+            PendingEnable::simulated(
+                tempfile::NamedTempFile::new_in(dir.path()).unwrap(),
+                dir.path().join(name),
+            )
+        };
+        let competing = prepare("binding");
+        fs::write(&competing.destination, b"other").unwrap();
+        assert_eq!(competing.commit(&vault), Err(IO_ERROR));
+        assert_eq!(fs::read(dir.path().join("binding")).unwrap(), b"other");
+
+        let stale = prepare("stale");
+        fs::write(&path, b"external change").unwrap();
+        assert_eq!(stale.commit(&vault), Err(Message::new("storage_changed")));
+        assert!(!dir.path().join("stale").exists());
+    }
 
     #[test]
     #[ignore = "requests Windows Hello consent for a temporary synthetic vault"]

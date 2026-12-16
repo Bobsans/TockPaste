@@ -16,7 +16,7 @@ use crate::otp_index::OtpIndex;
 
 #[derive(Default)]
 pub struct QrImport {
-    pub records: Vec<Record>,
+    pub records: Arc<Vec<Record>>,
     index: OtpIndex,
     blocked: Option<&'static str>,
     pub skipped: Vec<SkippedEntry>,
@@ -182,7 +182,7 @@ impl QrImport {
             && self.errors.is_empty()
         {
             self.index = OtpIndex::default();
-            return self.records.pop();
+            return Arc::make_mut(&mut self.records).pop();
         }
         None
     }
@@ -263,7 +263,7 @@ impl QrImport {
 
     fn add_record(&mut self, record: Record) -> Result<(), Message> {
         match self.index.should_append(&self.records, &record) {
-            Ok(true) => self.records.push(record),
+            Ok(true) => Arc::make_mut(&mut self.records).push(record),
             Ok(false) => {}
             Err(_) => return Err(self.block("storage_too_large")),
         }

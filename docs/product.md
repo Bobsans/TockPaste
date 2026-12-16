@@ -32,6 +32,10 @@ The main window shows search, sorting, and records on the left. Choose **Manual*
 
 The selected record’s details appear on the right. By default, dots indicate the length of the code. You can [show the digits](#code-visibility) without copying them. The **Copy code** button shows a countdown if it needs to wait for a fresh code, then briefly shows a checkmark. Click the pencil to edit a record. The **…** menu lets you copy a code, edit a record, or delete it after confirmation.
 
+While a record change is being prepared, the list still shows the saved records. Choose **Cancel** or press **Esc** to discard the pending change. When you reorder records, the cancel button appears in the title bar.
+
+If a save fails, the edit or import dialog keeps your draft. For a temporary problem such as a full disk, resolve it and try again in the same dialog. If TockPaste reports that the vault changed on disk, close the dialog, reopen the vault, and review the latest records before reapplying your change. Closing the dialog discards the draft.
+
 Click the vault name to create a vault, open another vault or encrypted backup, or save a backup of the current vault. Hover over the name to see its full path. The app version and licenses are under **Settings → About**.
 
 ## Add or import records

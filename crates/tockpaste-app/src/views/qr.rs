@@ -218,11 +218,15 @@ fn camera_controls(ui: &mut Ui, qr: &mut QrImport, locale: Locale) -> Result<boo
                     .devices
                     .iter()
                     .enumerate()
-                    .map(|(index, name)| Item::option(index, name, camera.selected == index))
+                    .map(|(index, name)| Item::option(index, name, camera.selected() == index))
                     .collect();
                 let device_width = (width - ui.spacing().item_spacing.x) * 0.55;
-                selected =
-                    menu::dropdown(ui, &camera.devices[camera.selected], &devices, device_width);
+                selected = menu::dropdown(
+                    ui,
+                    &camera.devices[camera.selected()],
+                    &devices,
+                    device_width,
+                );
             }
             ui.add_sized(
                 [ui.available_width(), CAMERA_BUTTON_HEIGHT],
@@ -233,7 +237,7 @@ fn camera_controls(ui: &mut Ui, qr: &mut QrImport, locale: Locale) -> Result<boo
         .inner;
     if stop {
         qr.finish_scan(ui.ctx().cumulative_frame_nr());
-    } else if let Some(index) = selected.filter(|&index| index != camera.selected) {
+    } else if let Some(index) = selected.filter(|&index| index != camera.selected()) {
         camera.switch(index);
         qr.errors.clear();
     } else {
@@ -280,7 +284,7 @@ fn results(ui: &mut Ui, qr: &QrImport, locale: Locale) {
                     )
                     .strong(),
                 );
-                for record in &qr.records {
+                for record in qr.records.iter() {
                     ui.label(format!("{} · {}", record.service(), record.account()));
                     let parameters = record.parameters();
                     caption(ui, otp_parameters(parameters, locale));
@@ -310,7 +314,7 @@ impl TockPaste {
         let frame = ui.ctx().cumulative_frame_nr();
         let qr = &mut draft.qr;
         // Paint the old tab for one last frame without applying late scan results.
-        let leaving = draft.pending_source.is_some();
+        let leaving = draft.pending_source.is_some() || self.saving_records();
         if !leaving && qr.image_progress().is_some() {
             qr.poll_images(frame);
             ui.ctx().request_repaint_after(Duration::from_millis(32));

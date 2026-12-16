@@ -9,7 +9,7 @@ use super::{Dialog, Page, PasswordEntry, TockPaste};
 use crate::locale::Message;
 use crate::preferences::data_directory;
 #[cfg(windows)]
-use crate::system_unlock::{self, Binding, Ceremony, Enrollment};
+use crate::system_unlock::{self, Binding, Ceremony, Enrollment, PendingEnable};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum UnlockTarget {
@@ -43,7 +43,7 @@ pub(super) struct Job {
 struct JobResult {
     vault: Vault,
     #[cfg(windows)]
-    warning: Option<Message>,
+    enable: Option<PendingEnable>,
     rotation: Option<Rotation>,
 }
 
@@ -75,15 +75,34 @@ impl From<Vault> for JobResult {
         Self {
             vault,
             #[cfg(windows)]
-            warning: None,
+            enable: None,
             rotation: None,
         }
     }
 }
 
+pub(super) fn spawn_worker<T: Send + 'static>(
+    ctx: &egui::Context,
+    viewport: egui::ViewportId,
+    run: impl FnOnce() -> Result<T, Message> + Send + 'static,
+) -> Result<Receiver<Result<T, Message>>, Message> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let repaint = ctx.clone();
+    std::thread::Builder::new()
+        .name("vault".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+                .unwrap_or(Err(Message::new("job_interrupted")));
+            let _ = sender.send(result);
+            repaint.request_repaint_of(viewport);
+        })
+        .map_err(|_| Message::new("job_start_error"))?;
+    Ok(receiver)
+}
+
 impl TockPaste {
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.saving_records()
     }
 
     pub fn quick_busy(&self) -> bool {
@@ -99,24 +118,13 @@ impl TockPaste {
         if self.busy() {
             return;
         }
-        let (sender, receiver) = mpsc::sync_channel(1);
-        let repaint = ctx.clone();
         let viewport = if kind.is_quick() {
             ctx.viewport_id()
         } else {
             egui::ViewportId::ROOT
         };
-        match std::thread::Builder::new()
-            .name("vault".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run().map(Into::into)
-                }))
-                .unwrap_or(Err(Message::new("job_interrupted")));
-                let _ = sender.send(result);
-                repaint.request_repaint_of(viewport);
-            }) {
-            Ok(_) => {
+        match spawn_worker(ctx, viewport, move || run().map(Into::into)) {
+            Ok(receiver) => {
                 self.job = Some(Job {
                     kind,
                     receiver,
@@ -124,7 +132,7 @@ impl TockPaste {
                     ceremony: None,
                 })
             }
-            Err(_) => self.job_error(kind, Message::new("job_start_error")),
+            Err(error) => self.job_error(kind, error),
         }
     }
 
@@ -144,6 +152,10 @@ impl TockPaste {
     }
 
     pub fn finish_job(&mut self, ctx: &egui::Context) {
+        if self.saving_records() {
+            self.finish_record_save(ctx);
+            return;
+        }
         let Some(job) = &self.job else { return };
         let Some(result) = job.poll() else { return };
         let kind = job.kind;
@@ -233,9 +245,27 @@ impl TockPaste {
             }
             #[cfg(windows)]
             JobKind::EnableHello => {
+                // Only this thread can publish a binding or lock the vault.
+                if !matches!(self.dialog, Some(Dialog::EnableHello(_))) {
+                    return;
+                }
+                let Some(current) = self.vault.as_ref().filter(|v| v.same_snapshot(&vault)) else {
+                    self.job_error(kind, Message::new("storage_changed"));
+                    return;
+                };
+                let warning = match result.enable {
+                    Some(pending) => match pending.commit(current) {
+                        Ok(warning) => warning,
+                        Err(error) => {
+                            self.job_error(kind, error);
+                            return;
+                        }
+                    },
+                    None => None,
+                };
                 self.dialog = None;
                 self.dialog_error = None;
-                self.flash = Some(match result.warning {
+                self.flash = Some(match warning {
                     Some(warning) => (
                         Message::new("hello_enabled_warning").with_detail(warning),
                         true,
@@ -255,6 +285,7 @@ impl TockPaste {
     }
 
     pub(super) fn cancel_job(&mut self) {
+        self.cancel_record_save();
         if self
             .job
             .as_ref()
@@ -362,10 +393,10 @@ impl TockPaste {
                 let locks = vault_lock_directory()?;
                 let vault = Vault::open(&path, &password, locks)?;
                 drop(password);
-                let warning = Enrollment::enable(&vault, window, ceremony)?;
+                let enable = Enrollment::prepare_enable(&vault, window, ceremony)?;
                 Ok(JobResult {
                     vault,
-                    warning,
+                    enable,
                     rotation: None,
                 })
             },
@@ -498,7 +529,7 @@ impl TockPaste {
                 ceremony.check()?;
                 Ok(JobResult {
                     vault,
-                    warning: None,
+                    enable: None,
                     rotation: Some(Rotation {
                         change,
                         enrollment: Some(enrollment),
@@ -516,7 +547,7 @@ impl TockPaste {
             Ok(JobResult {
                 vault,
                 #[cfg(windows)]
-                warning: None,
+                enable: None,
                 rotation: Some(Rotation {
                     change,
                     #[cfg(windows)]
@@ -612,6 +643,40 @@ mod tests {
         let quick = app.quick.as_ref().unwrap();
         assert_eq!(quick.error, Some(Message::new("job_interrupted")));
         assert!(quick.focus_field);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_prevents_publication_of_a_pending_hello_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.tockpaste");
+        let destination = dir.path().join("binding");
+        let locks = dir.path().join("locks");
+        let ctx = egui::Context::default();
+        let mut app = app_with_panel(&ctx);
+        app.vault = Some(Vault::create(&path, "test", locks.clone()).unwrap());
+        for cancel in [true, false] {
+            app.set_dialog(Dialog::EnableHello(PasswordEntry::default()));
+            let sender = pending_job(&mut app, JobKind::EnableHello);
+            let mut result = JobResult::from(Vault::open(&path, "test", locks.clone()).unwrap());
+            let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            let temp_path = file.path().to_owned();
+            result.enable = Some(PendingEnable::simulated(file, destination.clone()));
+            assert!(sender.send(Ok(result)).is_ok());
+            assert!(!destination.exists());
+            if cancel {
+                app.lock();
+            }
+            app.finish_job(&ctx);
+            assert!(!temp_path.exists());
+            assert_eq!(destination.exists(), !cancel);
+            if cancel {
+                app.vault = Some(Vault::open(&path, "test", locks.clone()).unwrap());
+            } else {
+                app.lock();
+                assert!(destination.exists());
+            }
+        }
     }
 
     #[test]

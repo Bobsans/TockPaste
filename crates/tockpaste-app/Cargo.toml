@@ -41,6 +41,7 @@ winit = { version = "0.30", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = "0.8"
+dispatch2 = "0.3"
 global-hotkey = "0.11"
 winit = { version = "0.30", default-features = false }
 nokhwa-bindings-macos = "0.2.4"

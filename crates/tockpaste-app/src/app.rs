@@ -100,6 +100,7 @@ pub struct TockPaste {
     pub pending_copy: Option<WaitForCode>,
     pub copied: Option<(usize, Instant)>,
     job: Option<Job>,
+    record_save: Option<records::RecordSave>,
     startup_commands: Vec<Command>,
     waiting_for_main: bool,
     root_visible: bool,
@@ -177,6 +178,7 @@ impl TockPaste {
             pending_copy: None,
             copied: None,
             job: None,
+            record_save: None,
             startup_commands,
             waiting_for_main: background,
             root_visible: !background,
@@ -204,6 +206,9 @@ impl TockPaste {
     }
 
     pub fn set_dialog(&mut self, dialog: Dialog) {
+        if self.saving_records() {
+            return;
+        }
         self.revealed_code = None;
         self.platform.cancel_hotkey_capture();
         self.close_quick();

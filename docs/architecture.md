@@ -16,6 +16,8 @@ The [quick panel](../crates/tockpaste-app/src/app/quick.rs) handles separate unl
 
 The Windows module registers the global shortcut, manages the tray icon, reports session locks, and handles the clipboard. The app follows the host system’s conventions for its data directory. The core reads the same vault format on every platform and saves through a temporary file in the destination directory. Platform-specific dependencies live in the appropriate `target` sections of `Cargo.toml`.
 
+Record edits, imports, deletions and reordering share a read-only snapshot with a worker. It builds the proposed order from references, encrypts the data, releases the snapshot and key, then writes and flushes an encrypted temporary file. The main event loop checks the snapshot identity and key version, takes the write locks and compares the current file before replacing it. The list and selection change only after publication. A failed save keeps the draft available for retry. Cancellation or locking drops the result channel, so a late worker cannot publish its file.
+
 ## Interface and dependencies
 
 The native interface uses `egui` with `eframe` and `accesskit` for accessibility. Windows uses `wgpu` with Direct3D 12 and a DirectComposition surface per window. Linux and macOS use `glow`. On Windows, the event loop waits for input or repaint requests while idle. Countdowns request a repaint at the next second boundary. Shortcut events, tray actions, and completed background tasks request their own repaints. See the [eframe documentation](https://docs.rs/eframe/latest/eframe/) and [Cargo features](https://docs.rs/crate/eframe/latest/features).

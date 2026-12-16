@@ -49,26 +49,22 @@ impl Camera {
 }
 
 #[cfg(target_os = "macos")]
+mod delegate;
+
+#[cfg(target_os = "macos")]
 mod av {
     use super::*;
+    use delegate::FrameStream;
     use nokhwa_bindings_macos::{
-        AVCaptureDevice, AVCaptureDeviceInput, AVCaptureSession, AVCaptureVideoCallback,
-        AVCaptureVideoDataOutput,
+        AVCaptureDevice, AVCaptureDeviceInput, AVCaptureSession, AVCaptureVideoDataOutput,
     };
-    use nokhwa_core::types::FrameFormat;
-    use std::{ffi::c_void, sync::Arc, time::Duration};
-
-    type Sample = (Vec<u8>, FrameFormat, Option<Duration>);
 
     pub(crate) struct Camera {
         device: AVCaptureDevice,
         session: AVCaptureSession,
         input: AVCaptureDeviceInput,
         output: AVCaptureVideoDataOutput,
-        callback: AVCaptureVideoCallback,
-        // The delegate borrows this allocation through a raw pointer.
-        _sender: Arc<flume::Sender<Sample>>,
-        frames: flume::Receiver<Sample>,
+        frames: FrameStream,
     }
 
     impl Camera {
@@ -83,22 +79,17 @@ mod av {
             let input = AVCaptureDeviceInput::new(&device)?;
             let session = AVCaptureSession::new();
             let output = AVCaptureVideoDataOutput::new();
-            let (sender, frames) = flume::unbounded();
-            let sender = Arc::new(sender);
-            let callback = AVCaptureVideoCallback::new(c"TockPaste.camera", &sender)?;
             output.set_frame_format(device.active_format()?.format())?;
-            output.add_delegate(&callback)?;
             session.begin_configuration();
             session.add_input(&input)?;
             session.add_output(&output)?;
             session.commit_configuration();
+            let frames = FrameStream::attach(&session)?;
             Ok(Self {
                 device,
                 session,
                 input,
                 output,
-                callback,
-                _sender: sender,
                 frames,
             })
         }
@@ -109,42 +100,17 @@ mod av {
 
         pub fn frame(&mut self) -> Result<Buffer, NokhwaError> {
             let format = self.device.active_format()?;
-            let sample = self
-                .frames
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|e| NokhwaError::ReadFrameError(e.to_string()))?;
-            let (bytes, _, timestamp) = self.frames.drain().last().unwrap_or(sample);
-            Ok(Buffer::with_timestamp(
-                format.resolution(),
-                &bytes,
-                format.format(),
-                timestamp,
-            ))
+            let bytes = self.frames.next()?;
+            Ok(Buffer::new(format.resolution(), &bytes, format.format()))
         }
     }
 
     impl Drop for Camera {
         fn drop(&mut self) {
-            unsafe extern "C" {
-                fn dispatch_sync_f(
-                    queue: *mut c_void,
-                    context: *mut c_void,
-                    work: extern "C" fn(*mut c_void),
-                );
-            }
-            extern "C" fn barrier(_: *mut c_void) {}
             self.session.stop();
+            self.frames.detach();
             self.session.remove_output(&self.output);
             self.session.remove_input(&self.input);
-            // SAFETY: this worker is distinct from the serial delegate queue.
-            // Wait for queued callbacks before releasing the borrowed sender.
-            unsafe {
-                dispatch_sync_f(
-                    self.callback.queue().0.cast(),
-                    std::ptr::null_mut(),
-                    barrier,
-                )
-            };
             self.device.unlock();
         }
     }

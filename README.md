@@ -70,6 +70,8 @@ If you turn the icon off, TockPaste can still run in the background. Closing the
 2. Click **+ Add**. On the **QR code** tab, drop PNG or JPEG images, click to browse, or turn on the camera. You can also paste an `otpauth://totp/…` link or enter the secret manually.
 3. Check the service and account, save the record, and copy a code. If you’re setting up two-factor authentication, paste the code into the site to confirm setup.
 
+TockPaste prepares record changes in the background. While a save is pending, choose **Cancel** or press <kbd>Esc</kbd> to discard the change. [Learn how to retry a failed save](docs/product.md#quick-panel-and-main-window)
+
 ### Import from Google Authenticator
 
 In Google Authenticator, choose **Transfer accounts → Export accounts** and select the accounts to move. In TockPaste, click **+ Add** and scan the QR code on your phone. If the export spans multiple QR codes, scan them all, review the list, and confirm the import.

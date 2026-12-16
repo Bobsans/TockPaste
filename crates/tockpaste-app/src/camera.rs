@@ -7,23 +7,29 @@ use crate::locale::Message;
 
 pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
 
-struct Frame {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct StreamId {
     device: usize,
+    generation: u64,
+}
+
+struct Frame {
+    stream: StreamId,
     image: egui::ColorImage,
     codes: Vec<Zeroizing<String>>,
 }
 
 enum Event {
     Devices(Vec<String>),
-    Error(Option<usize>, Message),
+    Error(Option<StreamId>, Message),
 }
 
 pub struct CameraScan {
-    select: Sender<usize>,
+    select: Sender<StreamId>,
     events: Receiver<Event>,
     frames: Receiver<Frame>,
     pub devices: Vec<String>,
-    pub selected: usize,
+    stream: StreamId,
     pub preview: Option<egui::TextureHandle>,
     pub error: Option<Message>,
 }
@@ -36,7 +42,7 @@ impl CameraScan {
             events: mpsc::channel().1,
             frames: mpsc::channel().1,
             devices: Vec::new(),
-            selected: 0,
+            stream: StreamId::default(),
             preview: None,
             error: None,
         }
@@ -57,18 +63,27 @@ impl CameraScan {
             events,
             frames,
             devices: Vec::new(),
-            selected: 0,
+            stream: StreamId::default(),
             preview: None,
             error: None,
         })
     }
 
+    pub fn selected(&self) -> usize {
+        self.stream.device
+    }
+
     pub fn switch(&mut self, device: usize) {
-        if self.select.send(device).is_ok() {
-            self.selected = device;
+        // A pending frame or error may outlive a round trip to another device.
+        let next = StreamId {
+            device,
+            generation: self.stream.generation.wrapping_add(1),
+        };
+        let _ = self.frames.try_recv();
+        if self.select.send(next).is_ok() {
+            self.stream = next;
             self.preview = None;
             self.error = None;
-            let _ = self.frames.try_recv();
         }
     }
 
@@ -76,8 +91,8 @@ impl CameraScan {
         for event in self.events.try_iter() {
             match event {
                 Event::Devices(devices) => self.devices = devices,
-                Event::Error(device, message)
-                    if device.is_none_or(|device| device == self.selected) =>
+                Event::Error(stream, message)
+                    if stream.is_none_or(|stream| stream == self.stream) =>
                 {
                     self.error = Some(message);
                     self.preview = None;
@@ -91,7 +106,7 @@ impl CameraScan {
         let Ok(frame) = self.frames.try_recv() else {
             return Vec::new();
         };
-        if frame.device != self.selected {
+        if frame.stream != self.stream {
             return Vec::new();
         }
         if let Some(texture) = self.preview.as_mut() {
@@ -102,6 +117,45 @@ impl CameraScan {
         }
         frame.codes
     }
+}
+
+#[test]
+fn returning_to_a_camera_discards_old_frames_and_errors() {
+    let ctx = egui::Context::default();
+    let (select, requests) = mpsc::channel();
+    let (events, rx) = mpsc::channel();
+    let (frames, fr) = mpsc::sync_channel(1);
+    let mut scan = CameraScan {
+        select,
+        events: rx,
+        frames: fr,
+        devices: vec!["A".into(), "B".into()],
+        ..CameraScan::simulated()
+    };
+    let frame = |stream| Frame {
+        stream,
+        image: egui::ColorImage::from_rgb([1, 1], &[0; 3]),
+        codes: vec![Zeroizing::new("fresh".into())],
+    };
+    let old = scan.stream;
+    scan.switch(1);
+    scan.switch(0);
+    assert_eq!(requests.try_recv().unwrap().device, 1);
+    let current = requests.try_recv().unwrap();
+    assert_eq!(old.device, current.device);
+    assert_ne!(old.generation, current.generation);
+    let error = |id| Event::Error(Some(id), Message::new("camera_frame_lost"));
+    events.send(error(old)).unwrap();
+    frames.try_send(frame(old)).unwrap();
+    assert!(scan.poll(&ctx).is_empty());
+    assert!(scan.error.is_none() && scan.preview.is_none());
+    frames.try_send(frame(current)).unwrap();
+    assert_eq!(scan.poll(&ctx)[0].as_str(), "fresh");
+    assert!(scan.preview.is_some());
+    frames.try_send(frame(current)).unwrap();
+    events.send(error(current)).unwrap();
+    assert!(scan.poll(&ctx).is_empty());
+    assert!(scan.error.is_some() && scan.preview.is_none());
 }
 
 #[test]
@@ -146,11 +200,11 @@ mod backend {
     use sha2::{Digest, Sha256};
     use zeroize::Zeroizing;
 
-    use super::{Event, Frame, Message};
+    use super::{Event, Frame, Message, StreamId};
     use crate::qr_import::QrDecoder;
 
     pub fn run(
-        selections: &Receiver<usize>,
+        selections: &Receiver<StreamId>,
         events: &Sender<Event>,
         frames: &SyncSender<Frame>,
         ctx: &egui::Context,
@@ -179,8 +233,8 @@ mod backend {
         send(Event::Devices(
             devices.iter().map(|device| device.human_name()).collect(),
         ));
-        let mut selected = 0;
-        while let Some(device) = devices.get(selected) {
+        let mut selected = StreamId::default();
+        while let Some(device) = devices.get(selected.device) {
             match capture(selected, device.index(), selections, frames, ctx, viewport) {
                 Ok(Some(next)) => selected = next,
                 Ok(None) => break,
@@ -196,7 +250,7 @@ mod backend {
     }
 
     #[cfg(target_os = "macos")]
-    fn request_access(selections: &Receiver<usize>) -> Result<(), Message> {
+    fn request_access(selections: &Receiver<StreamId>) -> Result<(), Message> {
         use std::sync::mpsc;
         let (permission, result) = mpsc::channel();
         nokhwa_bindings_macos::request_permission_with_callback(move |granted| {
@@ -271,13 +325,13 @@ mod backend {
     }
 
     fn capture(
-        device: usize,
+        stream: StreamId,
         index: &CameraIndex,
-        selections: &Receiver<usize>,
+        selections: &Receiver<StreamId>,
         frames: &SyncSender<Frame>,
         ctx: &egui::Context,
         viewport: egui::ViewportId,
-    ) -> Result<Option<usize>, Message> {
+    ) -> Result<Option<StreamId>, Message> {
         let mut camera = open_camera(index)?;
         let mut decoder = QrDecoder::default();
         let mut next_frame = Instant::now();
@@ -313,7 +367,7 @@ mod backend {
             let rgb = image.into_rgb8();
             let size = [rgb.width() as usize, rgb.height() as usize];
             let frame = Frame {
-                device,
+                stream,
                 image: egui::ColorImage::from_rgb(size, rgb.as_raw()),
                 codes,
             };
@@ -342,7 +396,7 @@ mod backend {
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
             let mut previous = Vec::new();
             let frame = |text: &str| Frame {
-                device: 0,
+                stream: StreamId::default(),
                 image: egui::ColorImage::from_rgb([1, 1], &[0, 0, 0]),
                 codes: vec![Zeroizing::new(text.to_owned())],
             };
@@ -420,10 +474,10 @@ mod backend {
 
     use eframe::egui;
 
-    use super::{Event, Frame, Message};
+    use super::{Event, Frame, Message, StreamId};
 
     pub fn run(
-        _: &Receiver<usize>,
+        _: &Receiver<StreamId>,
         events: &Sender<Event>,
         _: &SyncSender<Frame>,
         ctx: &egui::Context,

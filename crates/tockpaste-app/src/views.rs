@@ -1803,12 +1803,26 @@ impl TockPaste {
         self.root_frame
             .paint_shell(ctx, self.preferences.transparency);
         let modal_open = self.dialog.is_some();
+        let moving = self.saving_records() && !modal_open;
         let brand = if self.page == Page::Settings {
             locale.text("settings")
         } else {
             "TockPaste"
         };
         let close = window::title_bar(root_ui, locale, brand, true, !modal_open, |ui| {
+            if moving {
+                busy_spinner(ui);
+                if ui.button(locale.text("cancel")).clicked()
+                    || ui.input(|input| input.key_pressed(egui::Key::Escape))
+                {
+                    self.cancel_record_save();
+                    ctx.request_repaint();
+                }
+                if title_icon_button(ui, ActionIcon::Lock, locale.text("lock")).clicked() {
+                    self.lock();
+                }
+                return;
+            }
             ui.add_enabled_ui(!modal_open, |ui| {
                 let spacing = ui.spacing_mut();
                 spacing.item_spacing.x = 6.0;
@@ -1879,7 +1893,7 @@ impl TockPaste {
                 {
                     error(ui, &Message::new("storage_sync_unconfirmed"), locale);
                 }
-                ui.add_enabled_ui(!modal_open, |ui| {
+                ui.add_enabled_ui(!modal_open && !moving, |ui| {
                     if self.page == Page::Entries
                         && let Some(updates) = &mut self.updates
                         && !updates.dismissed
@@ -2254,7 +2268,7 @@ impl TockPaste {
                 ))),
                 Some(RecordAction::Remove) => self.set_dialog(Dialog::Remove(self.selected)),
                 Some(RecordAction::Move { from, to }) => {
-                    if let Err(message) = self.move_record(from, to) {
+                    if let Err(message) = self.move_record(ui.ctx(), from, to) {
                         self.flash = Some((message, true));
                     }
                 }
@@ -2346,6 +2360,7 @@ impl TockPaste {
         let title = format!("TockPaste · {heading}");
         let mut closed = false;
         let busy = self.busy();
+        let can_cancel = !busy || self.saving_records();
         if root.embed_viewports() {
             let ctx = root;
             let result = egui::Modal::new(egui::Id::new("dialog-embedded")).show(ctx, |ui| {
@@ -2353,12 +2368,13 @@ impl TockPaste {
                 ui.push_id("form", |ui| {
                     let entered = self.dialog_form(ui, &mut dialog, heading, busy);
                     let (submit, cancel) = self.dialog_actions(ui, &dialog, busy);
-                    closed = !busy
-                        && (cancel
-                            || ((submit || entered) && self.submit_dialog(ctx, &mut dialog)));
+                    closed = can_cancel && cancel;
+                    if !closed && !busy && (submit || entered) {
+                        self.submit_dialog(ctx, &mut dialog);
+                    }
                 });
             });
-            closed |= !busy && result.should_close();
+            closed |= can_cancel && result.should_close();
         } else {
             root.show_viewport_immediate(
                 dialog_id(),
@@ -2370,7 +2386,7 @@ impl TockPaste {
                     self.dialog_frame
                         .paint_shell(ctx, self.preferences.transparency);
                     if ctx.input(|input| input.viewport().close_requested()) {
-                        if busy {
+                        if !can_cancel {
                             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                         } else {
                             closed = true;
@@ -2382,7 +2398,7 @@ impl TockPaste {
                         Dialog::Unlock(_) => "TockPaste",
                         _ => heading,
                     };
-                    if window::title_bar(root_ui, locale, caption, false, !busy, |_| {}) {
+                    if window::title_bar(root_ui, locale, caption, false, can_cancel, |_| {}) {
                         closed = true;
                         return;
                     }
@@ -2405,14 +2421,16 @@ impl TockPaste {
                             self.dialog_form(ui, &mut dialog, heading, busy)
                         })
                         .inner;
-                    closed = !busy
-                        && (cancel
-                            || ctx.input(|input| input.key_pressed(egui::Key::Escape))
-                            || ((submit || entered) && self.submit_dialog(ctx, &mut dialog)));
+                    closed = can_cancel
+                        && (cancel || ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+                    if !closed && !busy && (submit || entered) {
+                        self.submit_dialog(ctx, &mut dialog);
+                    }
                 },
             );
         }
         if closed {
+            self.cancel_record_save();
             self.dialog_error = None;
             root.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         } else {
@@ -2484,7 +2502,7 @@ impl TockPaste {
                 .clicked();
             let cancel = ui
                 .add_enabled(
-                    !busy,
+                    !busy || self.saving_records(),
                     Button::new(locale.text("cancel")).min_size(egui::vec2(92.0, 38.0)),
                 )
                 .clicked();
@@ -2682,14 +2700,14 @@ impl TockPaste {
             .inner
     }
 
-    fn submit_dialog(&mut self, ctx: &egui::Context, dialog: &mut Dialog) -> bool {
+    fn submit_dialog(&mut self, ctx: &egui::Context, dialog: &mut Dialog) {
         let result = match dialog {
             Dialog::ConfirmSession(field) => {
                 if field.value.is_empty() {
                     Err(Message::new("enter_password"))
                 } else {
                     self.confirm_session(ctx, std::mem::take(field).value);
-                    Ok(false)
+                    Ok(())
                 }
             }
             Dialog::Unlock(field) => {
@@ -2697,7 +2715,7 @@ impl TockPaste {
                     Err(Message::new("enter_password"))
                 } else {
                     self.unlock(ctx, std::mem::take(field).value);
-                    Ok(false)
+                    Ok(())
                 }
             }
             Dialog::Open {
@@ -2708,7 +2726,7 @@ impl TockPaste {
                     Err(Message::new("enter_password"))
                 } else {
                     self.switch(ctx, path.clone(), std::mem::take(field).value);
-                    Ok(false)
+                    Ok(())
                 }
             }
             Dialog::Create {
@@ -2718,7 +2736,6 @@ impl TockPaste {
             } => check_password_pair(field, repeat).map(|()| {
                 *repeat = PasswordEntry::default();
                 self.create(ctx, path.clone(), std::mem::take(field).value);
-                false
             }),
             Dialog::Password {
                 current,
@@ -2737,7 +2754,6 @@ impl TockPaste {
                             std::mem::take(new).value,
                             *keep_hello,
                         );
-                        false
                     })
                 }
             }
@@ -2747,35 +2763,30 @@ impl TockPaste {
                     Err(Message::new("enter_password"))
                 } else {
                     self.enable_hello(ctx, std::mem::take(field).value);
-                    Ok(false)
+                    Ok(())
                 }
             }
-            Dialog::Remove(index) => self.remove(*index).map(|()| true),
+            Dialog::Remove(index) => self.remove(ctx, *index),
             Dialog::Record(draft) if !draft.has_secret() && draft.source == ImportSource::Link => {
                 Record::from_uri(&draft.input)
                     .map_err(Message::from)
                     .map(|record| {
                         draft.load_record(record);
                         self.dialog_error = None;
-                        false
                     })
             }
             Dialog::Record(draft) if !draft.has_secret() && draft.source == ImportSource::Qr => {
                 if draft.pending_source.is_none() && draft.qr.can_submit(ctx.cumulative_frame_nr())
                 {
-                    self.save_import(&mut draft.qr.records).map(|()| true)
+                    self.save_import(ctx, &draft.qr.records)
                 } else {
-                    Ok(false)
+                    Ok(())
                 }
             }
-            Dialog::Record(draft) => self.save_record(draft).map(|()| true),
+            Dialog::Record(draft) => self.save_record(ctx, draft),
         };
-        match result {
-            Ok(close) => close,
-            Err(error) => {
-                self.dialog_error = Some(error);
-                false
-            }
+        if let Err(error) = result {
+            self.dialog_error = Some(error);
         }
     }
 
@@ -3143,9 +3154,10 @@ impl TockPaste {
             .vault(self.vault.as_ref())
             .expect("quick vault checked");
         let records = vault.records();
-        quick
-            .record_filter
-            .update(records, self.preferences.record_order, &quick.query);
+        let filter_changed =
+            quick
+                .record_filter
+                .update(records, self.preferences.record_order, &quick.query);
         let rows = &quick.record_filter.indices;
         let chosen = apply_quick_keys(&mut quick.selected, rows.len(), &keys);
         if self
@@ -3168,7 +3180,14 @@ impl TockPaste {
             visuals.widgets.hovered.bg_fill = fill.lerp_to_gamma(muted, 0.65);
             visuals.widgets.active.bg_fill = muted;
             ui.spacing_mut().item_spacing.y = ROW_GAP;
+            const RESULTS: &str = "quick-results";
+            if filter_changed {
+                // Reset both the offset and any pending scroll to the old selection.
+                let id = ui.make_persistent_id(egui::Id::new(RESULTS));
+                egui::scroll_area::State::default().store(ui.ctx(), id);
+            }
             ScrollArea::vertical()
+                .id_salt(RESULTS)
                 .max_height(max_height)
                 .min_scrolled_height(0.0)
                 .auto_shrink([false, false])
@@ -3760,6 +3779,70 @@ mod quick_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn quick_filter_returns_to_the_first_matching_row_after_scrolling() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quick.tockpaste");
+        let mut vault =
+            tockpaste_core::Vault::create(&path, "test", dir.path().join("locks")).unwrap();
+        vault
+            .replace_records(
+                (0..200)
+                    .map(|i| sample_record(&format!("Row{i:05}")))
+                    .collect(),
+            )
+            .unwrap();
+        let ctx = test_context();
+        let mut app = TockPaste::new(
+            &ctx,
+            crate::preferences::Preferences {
+                last_file: Some(path),
+                hotkey: String::new(),
+                show_tray_icon: false,
+                ..Default::default()
+            },
+        );
+        app.dialog = None;
+        app.vault = Some(vault);
+        app.open_quick(&ctx);
+        let render = |app: &mut TockPaste, events| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, app.quick_height()),
+                )),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show_inside(root, |ui| app.quick_content(ui));
+            })
+        };
+        let visible = |frame: &egui::FullOutput, name: &str| {
+            frame.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.text() == name && s.clip_rect.contains(t.pos))
+            })
+        };
+        render(&mut app, vec![]);
+        render(&mut app, vec![]);
+        for _ in 0..40 {
+            render(&mut app, vec![key_event(Key::ArrowDown, Modifiers::NONE)]);
+        }
+        for _ in 0..60 {
+            render(&mut app, vec![]);
+        }
+        let before = render(&mut app, vec![]);
+        assert!(visible(&before, "Row00040"));
+        assert!(!visible(&before, "Row00001"));
+        let filtered = render(&mut app, vec![Event::Text("1".into())]);
+        let quick = app.quick.as_ref().unwrap();
+        assert_eq!(quick.selected, 0);
+        assert_eq!(quick.record_filter.indices[quick.selected], 1);
+        assert!(visible(&filtered, "Row00001"));
+        assert!(visible(&render(&mut app, vec![]), "Row00001"));
     }
 
     #[test]

@@ -106,6 +106,8 @@ python3 -B tools/check-dependencies.py
 
 Vulnerability advisories, unsoundness notices, yanked versions and new maintenance notices block the release. The [dependency check](../tools/check-dependencies.py) prints each existing maintenance notice and matches the exact advisory ID, crate and version. The three remaining notices concern Linux D-Bus packages (`zbus_names`, `zvariant` and `zvariant_derive`). Use `cargo tree --target x86_64-unknown-linux-gnu -i zbus` to check the portal, tray and AT-SPI consumers together. A direct upgrade alone would leave zbus 5 in the graph. Recheck shortcuts, file dialogs, tray activation and accessibility when migrating. Use `--offline` only for local checks against an existing advisory database.
 
+On macOS, `cargo tree --locked --target aarch64-apple-darwin -i block@0.1.6` traces the future-incompatibility warning for an uninhabited static to the camera bindings and their Cocoa and Metal dependencies. Recheck the entire tree when changing the camera backend. The newer `block2` package can coexist with `block` and does not replace these dependency edges.
+
 Enable only the features the app uses. For changes to the GUI stack, compare release binary size, quick panel startup time, and memory use. Record new system requirements and check startup on a clean installation of the target OS.
 
 ```sh
@@ -139,6 +141,10 @@ git diff --check
 ```
 
 For a faster loop, use `cargo test --locked -p tockpaste-core` for vault and TOTP changes, or `cargo test --locked -p tockpaste-app quick_tests` for quick panel behavior. Run the full workspace before a release. Some platform tests compile only on the matching OS.
+
+### Measuring record saves
+
+Use a release build and a temporary vault with 20,000 synthetic records. Alternate a synchronous `Vault::edit_record` control with an edit through `TockPaste::save_record`, changing a single title each time. After five warm-up pairs, measure 100 pairs with `Instant`. Count dispatch and the time spent inside each `finish_job` call toward UI work. Measure wall time separately until the draft closes. Report the median and p95 of both, verify the saved title after reopening and check that cancelling an edit leaves the file unchanged. A 60 Hz frame interval is 16.67 ms. Use a presentation trace to check actual dropped frames.
 
 ### Desktop checks
 

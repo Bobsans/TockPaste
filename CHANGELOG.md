@@ -9,11 +9,16 @@
 
 ### Changed
 
+- TockPaste prepares record changes in the background. You can cancel a pending edit, import, deletion or reorder before it is saved.
 - Record highlights now stay visible while you press the mouse button. The selection indicator animates when you change records, and the countdown rings stay aligned as the numbers change.
 - Drop-down arrows stay at the right edge of each field. Title bar actions use the same borderless highlight as the window controls.
 
 ### Fixed
 
+- Filtering a scrolled quick panel brings the selected result back into view.
+- Switching cameras and returning to the same device ignores frames and errors from the previous connection. On macOS, the camera delegate owns its frame sender throughout capture.
+- Import rejects setup links with invalid UTF-8 in the issuer or other query parameters.
+- Windows copy notifications respect the system animation setting. Locking a vault cancels pending Windows Hello setup before the binding is saved.
 - On Windows, the tray menu opens even when the main window is hidden or the app started in the background.
 - Small hourglass icons have smoother edges in the app, on the Windows taskbar and in the Windows notification area.
 

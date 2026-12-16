@@ -236,6 +236,9 @@ impl TockPaste {
             ctx.send_viewport_cmd_to(crate::views::dialog_id(), egui::ViewportCommand::Focus);
             return;
         }
+        if self.saving_records() {
+            return;
+        }
         if self.quick.is_none() {
             self.pending_copy = None;
             self.quick_frame = NativeFrame::at_cursor();

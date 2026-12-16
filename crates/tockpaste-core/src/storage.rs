@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{AeadInPlace, Aes256Gcm, KeyInit, Nonce};
@@ -55,7 +56,7 @@ pub enum StorageError {
     InvalidRecord(#[from] RecordError),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Contents<T = Record> {
     records: Vec<T>,
     access: AccessMode,
@@ -116,7 +117,7 @@ impl PasswordChange {
 pub struct Vault {
     path: PathBuf,
     lock_directory: PathBuf,
-    contents: Contents,
+    contents: Arc<Contents>,
     key: Zeroizing<[u8; 32]>,
     salt: [u8; 16],
     saved: Vec<u8>,
@@ -129,7 +130,125 @@ enum WriteStatus {
     SyncUnconfirmed,
 }
 
+/// One operation against the records visible when the user requested a save.
+pub enum RecordChange {
+    Append(Vec<Record>),
+    Replace(usize, Record),
+    Remove(usize),
+    Move { from: usize, to: usize },
+}
+
+/// Read-only input for the worker. No file publication is possible through it.
+pub struct RecordSnapshot {
+    contents: Arc<Contents>,
+    path: PathBuf,
+    key: Zeroizing<[u8; 32]>,
+    salt: [u8; 16],
+}
+
+/// Dropping an uncommitted save discards the encrypted temporary file.
+pub struct PreparedRecords {
+    source: Weak<Contents>,
+    salt: [u8; 16],
+    change: RecordChange,
+    saved: Vec<u8>,
+    temporary: NamedTempFile,
+}
+
+impl RecordSnapshot {
+    pub fn records(&self) -> &[Record] {
+        &self.contents.records
+    }
+
+    pub fn prepare(self, change: RecordChange) -> Result<PreparedRecords, StorageError> {
+        // Build the proposed order with references, without copying unchanged secrets.
+        let mut rows: Vec<_> = self.records().iter().collect();
+        match &change {
+            RecordChange::Append(new) => {
+                if new.len() > MAX_RECORDS - rows.len() {
+                    return Err(StorageError::TooLarge);
+                }
+                rows.extend(new);
+            }
+            RecordChange::Replace(i, record) => {
+                *rows.get_mut(*i).ok_or(StorageError::Changed)? = record;
+            }
+            RecordChange::Remove(i) if *i < rows.len() => {
+                rows.remove(*i);
+            }
+            RecordChange::Move { from, to } if *from < rows.len() && *to < rows.len() => {
+                let moved = rows.remove(*from);
+                rows.insert(*to, moved);
+            }
+            _ => return Err(StorageError::Changed),
+        }
+        let saved = encrypt(&self.key, &self.salt, &rows, self.contents.access)?;
+        // A slow flush or a queued result must not keep the key and all records
+        // alive after lock. A weak identity also avoids a copy on the next edit.
+        let source = Arc::downgrade(&self.contents);
+        drop(rows);
+        drop(self.contents);
+        drop(self.key);
+        let temporary = stage_file(&self.path, &saved)?;
+        Ok(PreparedRecords {
+            source,
+            salt: self.salt,
+            change,
+            saved,
+            temporary,
+        })
+    }
+}
+
 impl Vault {
+    pub fn record_snapshot(&self) -> RecordSnapshot {
+        RecordSnapshot {
+            contents: Arc::clone(&self.contents),
+            path: self.path.clone(),
+            key: self.key.clone(),
+            salt: self.salt,
+        }
+    }
+
+    pub fn commit_records(&mut self, prepared: PreparedRecords) -> Result<(), StorageError> {
+        let PreparedRecords {
+            source,
+            salt,
+            change,
+            saved,
+            temporary,
+        } = prepared;
+        if !Weak::ptr_eq(&source, &Arc::downgrade(&self.contents)) || salt != self.salt {
+            return Err(StorageError::Changed);
+        }
+        drop(source);
+        // Index checks ran against this exact snapshot. Reserve before publication
+        // so the remaining operations cannot fail after the file has been replaced.
+        let rows = &mut Arc::make_mut(&mut self.contents).records;
+        if let RecordChange::Append(new) = &change {
+            rows.reserve(new.len());
+        }
+        self.last_write = publish_file(
+            &self.path,
+            temporary,
+            Some(&self.saved),
+            &self.lock_directory,
+        )?;
+        self.saved = saved;
+        match change {
+            RecordChange::Append(new) => rows.extend(new),
+            RecordChange::Replace(i, record) => rows[i] = record,
+            RecordChange::Remove(i) => {
+                rows.remove(i);
+            }
+            RecordChange::Move { from, to } => {
+                let moved = rows.remove(from);
+                rows.insert(to, moved);
+            }
+        }
+        Ok(())
+    }
+
     pub fn create(
         path: &Path,
         password: &str,
@@ -147,7 +266,7 @@ impl Vault {
         Ok(Self {
             path,
             lock_directory,
-            contents,
+            contents: Arc::new(contents),
             key,
             salt,
             saved,
@@ -234,7 +353,7 @@ impl Vault {
         Ok(Self {
             path,
             lock_directory,
-            contents,
+            contents: Arc::new(contents),
             key,
             salt,
             saved,
@@ -277,7 +396,10 @@ impl Vault {
         validate_records(&records)?;
         let saved = encrypt(&self.key, &self.salt, &records, self.contents.access)?;
         self.commit(saved)?;
-        self.contents.records = records;
+        self.contents = Arc::new(Contents {
+            records,
+            access: self.contents.access,
+        });
         Ok(())
     }
 
@@ -296,11 +418,11 @@ impl Vault {
         if self.contents.records.len() >= MAX_RECORDS {
             return Err(StorageError::TooLarge);
         }
-        self.contents
+        Arc::make_mut(&mut self.contents)
             .records
             .push(candidate.take().ok_or(StorageError::Changed)?);
         if let Err(error) = self.save_records() {
-            *candidate = self.contents.records.pop();
+            *candidate = Arc::make_mut(&mut self.contents).records.pop();
             return Err(error);
         }
         Ok(())
@@ -314,14 +436,13 @@ impl Vault {
         title: &str,
         parameters: Parameters,
     ) -> Result<(), StorageError> {
-        let record = self
-            .contents
+        let record = Arc::make_mut(&mut self.contents)
             .records
             .get_mut(index)
             .ok_or(StorageError::Changed)?;
         let mut previous = record.replace_fields(service, account, title, parameters)?;
         if let Err(error) = self.save_records() {
-            self.contents.records[index].swap_fields(&mut previous);
+            Arc::make_mut(&mut self.contents).records[index].swap_fields(&mut previous);
             return Err(error);
         }
         Ok(())
@@ -331,16 +452,18 @@ impl Vault {
         if index >= self.contents.records.len() {
             return Err(StorageError::Changed);
         }
-        let removed = self.contents.records.remove(index);
+        let removed = Arc::make_mut(&mut self.contents).records.remove(index);
         if let Err(error) = self.save_records() {
-            self.contents.records.insert(index, removed);
+            Arc::make_mut(&mut self.contents)
+                .records
+                .insert(index, removed);
             return Err(error);
         }
         Ok(())
     }
 
     pub fn move_record(&mut self, from: usize, to: usize) -> Result<(), StorageError> {
-        let records = &mut self.contents.records;
+        let records = &mut Arc::make_mut(&mut self.contents).records;
         if from >= records.len() || to >= records.len() {
             return Err(StorageError::Changed);
         }
@@ -350,8 +473,9 @@ impl Vault {
         let moved = records.remove(from);
         records.insert(to, moved);
         if let Err(error) = self.save_records() {
-            let moved = self.contents.records.remove(to);
-            self.contents.records.insert(from, moved);
+            let records = &mut Arc::make_mut(&mut self.contents).records;
+            let moved = records.remove(to);
+            records.insert(from, moved);
             return Err(error);
         }
         Ok(())
@@ -366,7 +490,8 @@ impl Vault {
         if indices.is_empty() {
             return Ok(());
         }
-        let records = &mut self.contents.records;
+        let access = self.contents.access;
+        let records = &mut Arc::make_mut(&mut self.contents).records;
         if indices.len() > MAX_RECORDS - records.len() {
             return Err(StorageError::TooLarge);
         }
@@ -379,12 +504,13 @@ impl Vault {
             .iter()
             .chain(indices.iter().map(|&i| &draft[i]))
             .collect();
-        let saved = encrypt(&self.key, &self.salt, &staged, self.contents.access)?;
+        let saved = encrypt(&self.key, &self.salt, &staged, access)?;
         self.commit(saved)?;
         let mut selected = indices.iter().copied().peekable();
+        let records = &mut Arc::make_mut(&mut self.contents).records;
         for (i, record) in draft.drain(..).enumerate() {
             if selected.next_if_eq(&i).is_some() {
-                self.contents.records.push(record);
+                records.push(record);
             }
         }
         Ok(())
@@ -394,7 +520,7 @@ impl Vault {
         if access != self.contents.access {
             let saved = encrypt(&self.key, &self.salt, &self.contents.records, access)?;
             self.commit(saved)?;
-            self.contents.access = access;
+            Arc::make_mut(&mut self.contents).access = access;
         }
         Ok(())
     }
@@ -600,6 +726,25 @@ fn write_atomic(
     expected: Option<&[u8]>,
     lock_directory: &Path,
 ) -> Result<WriteStatus, StorageError> {
+    let temporary = stage_file(path, bytes)?;
+    publish_file(path, temporary, expected, lock_directory)
+}
+
+fn stage_file(path: &Path, bytes: &[u8]) -> Result<NamedTempFile, StorageError> {
+    let parent = path.parent().ok_or(StorageError::Format)?;
+    let mut temporary = NamedTempFile::new_in(parent)?;
+    temporary.write_all(bytes)?;
+    temporary.as_file().sync_all()?;
+    Ok(temporary)
+}
+
+fn publish_file(
+    path: &Path,
+    temporary: NamedTempFile,
+    expected: Option<&[u8]>,
+    lock_directory: &Path,
+) -> Result<WriteStatus, StorageError> {
+    #[cfg(unix)]
     let parent = path.parent().ok_or(StorageError::Format)?;
     #[cfg(unix)]
     let directory = File::open(parent)?;
@@ -612,9 +757,6 @@ fn write_atomic(
         .open(write_lock_path(lock_directory, path))?;
     // Keep the profile lock for compatibility with earlier releases.
     lock_exclusive(&lock)?;
-    let mut temporary = NamedTempFile::new_in(parent)?;
-    temporary.write_all(bytes)?;
-    temporary.as_file().sync_all()?;
     if let Some(expected) = expected {
         replace_snapshot(path, expected, temporary)?;
     } else {
@@ -904,6 +1046,118 @@ mod tests {
             };
             assert_eq!(std::fs::read_to_string(path.as_path()).unwrap(), winner);
         });
+    }
+
+    #[test]
+    fn prepared_saves_are_bound_to_the_source_snapshot_and_drop_without_publishing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepared.tockpaste");
+        let locks = dir.path().join("locks");
+        let mut vault = Vault::create(&path, "test", locks.clone()).unwrap();
+        let record = |name| {
+            Record::from_base32(
+                "Service",
+                name,
+                "",
+                "AAAAAAAAAAAAAAAA",
+                Parameters::default(),
+            )
+            .unwrap()
+        };
+        let original = std::fs::read(&path).unwrap();
+        let prepare = |v: &Vault, name| {
+            v.record_snapshot()
+                .prepare(RecordChange::Append(vec![record(name)]))
+                .unwrap()
+        };
+        let cancelled = prepare(&vault, "cancelled");
+        assert_eq!(Arc::strong_count(&vault.contents), 1);
+        let temp = cancelled.temporary.path().to_owned();
+        assert!(temp.is_file());
+        drop(cancelled);
+        assert!(!temp.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(vault.records().is_empty());
+
+        let late = prepare(&vault, "late");
+        let first = prepare(&vault, "first");
+        assert_eq!(Arc::strong_count(&vault.contents), 1);
+        vault.commit_records(first).unwrap();
+        let committed = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            vault.commit_records(late),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), committed);
+        assert_eq!(vault.records().len(), 1);
+        assert_eq!(vault.records()[0].account(), "first");
+
+        let pending = prepare(&vault, "second");
+        std::fs::write(&path, b"external").unwrap();
+        assert!(matches!(
+            vault.commit_records(pending),
+            Err(StorageError::Changed)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"external");
+        assert_eq!(vault.records().len(), 1);
+        std::fs::write(&path, committed).unwrap();
+
+        let before_rotation = prepare(&vault, "stale key");
+        vault.change_password("changed").unwrap();
+        assert!(matches!(
+            vault.commit_records(before_rotation),
+            Err(StorageError::Changed)
+        ));
+        let reopened = Vault::open(&path, "changed", locks).unwrap();
+        assert_eq!(reopened.records().len(), 1);
+        assert_eq!(reopened.records()[0].account(), "first");
+    }
+
+    #[test]
+    fn prepared_operations_preserve_order_and_reject_bad_indices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("order.tockpaste");
+        let locks = dir.path().join("locks");
+        let mut vault = Vault::create(&path, "test", locks.clone()).unwrap();
+        let record = |name| {
+            Record::from_base32(
+                "Service",
+                name,
+                "",
+                "AAAAAAAAAAAAAAAA",
+                Parameters::default(),
+            )
+            .unwrap()
+        };
+        for change in [
+            RecordChange::Append(vec![record("a"), record("b"), record("c")]),
+            RecordChange::Move { from: 0, to: 2 },
+            RecordChange::Replace(0, record("B")),
+            RecordChange::Remove(1),
+        ] {
+            let snapshot = vault.record_snapshot();
+            assert!(std::ptr::eq(snapshot.records(), vault.records()));
+            let write = snapshot.prepare(change).unwrap();
+            vault.commit_records(write).unwrap();
+        }
+        for invalid in [
+            RecordChange::Move { from: 2, to: 1 },
+            RecordChange::Move { from: 0, to: 2 },
+            RecordChange::Replace(2, record("invalid")),
+            RecordChange::Remove(usize::MAX),
+        ] {
+            assert!(matches!(
+                vault.record_snapshot().prepare(invalid),
+                Err(StorageError::Changed)
+            ));
+        }
+        let reopened = Vault::open(&path, "test", locks).unwrap();
+        for v in [&vault, &reopened] {
+            assert_eq!(
+                v.records().iter().map(Record::account).collect::<Vec<_>>(),
+                ["B", "a"]
+            );
+        }
     }
 
     #[test]
