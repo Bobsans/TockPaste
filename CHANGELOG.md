@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-18
+
 ### Added
 
 - Choose **Always hide**, **Show on click**, or **Always show** under **Settings → Security → Code visibility**. Codes stay hidden by default. If you require a password for every code, the eye button reveals only the current code after a separate unlock. Continuous display is unavailable in this mode.
@@ -16,7 +18,7 @@
 ### Fixed
 
 - Filtering a scrolled quick panel brings the selected result back into view.
-- Switching cameras and returning to the same device ignores frames and errors from the previous connection. On macOS, the camera delegate owns its frame sender throughout capture.
+- When you switch cameras and return to the same device, the preview ignores old frames and errors. On macOS, camera capture now keeps its connection to the preview alive throughout the session.
 - Import rejects setup links with invalid UTF-8 in the issuer or other query parameters.
 - Windows copy notifications respect the system animation setting. Locking a vault cancels pending Windows Hello setup before the binding is saved.
 - On Windows, the tray menu opens even when the main window is hidden or the app started in the background.
